@@ -1,4 +1,4 @@
-#include <binframe/MessageView.hpp>
+#include <bytespool/MessageView.hpp>
 
 #include <array>
 #include <cstddef>
@@ -15,23 +15,23 @@ std::byte byte(unsigned int aValue) {
     return static_cast<std::byte>(aValue);
 }
 
-using U8 = binframe::Field<std::uint8_t, 0>;
-using U16 = binframe::Field<std::uint16_t, 1>;
-using U32 = binframe::Field<std::uint32_t, 3>;
-using U64 = binframe::Field<std::uint64_t, 7>;
-using I8 = binframe::Field<std::int8_t, 15>;
-using I16 = binframe::Field<std::int16_t, 16>;
-using I32 = binframe::Field<std::int32_t, 18>;
-using I64 = binframe::Field<std::int64_t, 22>;
-using AllIntegerFields = binframe::Layout<U8, U16, U32, U64, I8, I16, I32, I64>;
+using U8 = bytespool::Field<std::uint8_t, 0>;
+using U16 = bytespool::Field<std::uint16_t, 1>;
+using U32 = bytespool::Field<std::uint32_t, 3>;
+using U64 = bytespool::Field<std::uint64_t, 7>;
+using I8 = bytespool::Field<std::int8_t, 15>;
+using I16 = bytespool::Field<std::int16_t, 16>;
+using I32 = bytespool::Field<std::int32_t, 18>;
+using I64 = bytespool::Field<std::int64_t, 22>;
+using AllIntegerFields = bytespool::Layout<U8, U16, U32, U64, I8, I16, I32, I64>;
 
-using Text = binframe::CharField<0, 8>;
-using NullPaddedText = binframe::CharField<0, 5, '\0'>;
-using TextLayout = binframe::Layout<Text>;
-using NullPaddedLayout = binframe::Layout<NullPaddedText>;
+using Text = bytespool::CharField<0, 8>;
+using NullPaddedText = bytespool::CharField<0, 5, '\0'>;
+using TextLayout = bytespool::Layout<Text>;
+using NullPaddedLayout = bytespool::Layout<NullPaddedText>;
 
-using IntegerView = binframe::MessageView<AllIntegerFields>;
-using ForeignField = binframe::Field<std::uint8_t, 31>;
+using IntegerView = bytespool::MessageView<AllIntegerFields>;
+using ForeignField = bytespool::Field<std::uint8_t, 31>;
 
 template <typename TView, typename TField>
 concept CanReadField = requires(const TView& aView) {
@@ -39,8 +39,8 @@ concept CanReadField = requires(const TView& aView) {
 };
 
 static_assert(AllIntegerFields::MinSize == 30);
-static_assert(binframe::FieldOf<U8, AllIntegerFields>);
-static_assert(!binframe::FieldOf<ForeignField, AllIntegerFields>);
+static_assert(bytespool::FieldOf<U8, AllIntegerFields>);
+static_assert(!bytespool::FieldOf<ForeignField, AllIntegerFields>);
 static_assert(CanReadField<IntegerView, U8>);
 static_assert(!CanReadField<IntegerView, ForeignField>);
 
@@ -49,18 +49,18 @@ static_assert(!CanReadField<IntegerView, ForeignField>);
 TEST(MessageView, RejectsDataShorterThanLayout) {
     const std::array data{byte(0x01), byte(0x02)};
 
-    const auto view = binframe::MessageView<binframe::Layout<U8, U16>>::create(data);
+    const auto view = bytespool::MessageView<bytespool::Layout<U8, U16>>::create(data);
 
     ASSERT_FALSE(view.has_value());
-    EXPECT_EQ(view.error(), binframe::ErrorCode::MessageTooShort);
+    EXPECT_EQ(view.error(), bytespool::ErrorCode::MessageTooShort);
 }
 
 TEST(MessageView, AcceptsExactSizeAndLargerMessages) {
     const std::array exact{byte(0x7A), byte(0x00), byte(0x00)};
     const std::array larger{byte(0x7A), byte(0x00), byte(0x00), byte(0xFF)};
 
-    const auto exactView = binframe::MessageView<binframe::Layout<U8, U16>>::create(exact);
-    const auto largerView = binframe::MessageView<binframe::Layout<U8, U16>>::create(larger);
+    const auto exactView = bytespool::MessageView<bytespool::Layout<U8, U16>>::create(exact);
+    const auto largerView = bytespool::MessageView<bytespool::Layout<U8, U16>>::create(larger);
 
     ASSERT_TRUE(exactView.has_value());
     ASSERT_TRUE(largerView.has_value());
@@ -85,8 +85,8 @@ TEST(MessageView, ReadsAllFixedWidthIntegerTypesFromUnalignedData) {
         byte(0x80), byte(0x00), byte(0x00), byte(0x00),
         byte(0x00), byte(0x00), byte(0x00), byte(0x00)};      // int64 min
 
-    const binframe::Bytes unaligned{storage.data() + 1, storage.size() - 1};
-    const auto view = binframe::MessageView<AllIntegerFields>::create(unaligned);
+    const bytespool::Bytes unaligned{storage.data() + 1, storage.size() - 1};
+    const auto view = bytespool::MessageView<AllIntegerFields>::create(unaligned);
 
     ASSERT_TRUE(view.has_value());
     EXPECT_EQ(view->get<U8>(), 0xFEU);
@@ -103,7 +103,7 @@ TEST(MessageView, TrimsOnlyTrailingPadding) {
     const std::array data{
         byte(' '), byte('A'), byte(' '), byte('B'),
         byte(' '), byte(' '), byte(' '), byte(' ')};
-    const auto view = binframe::MessageView<TextLayout>::create(data);
+    const auto view = bytespool::MessageView<TextLayout>::create(data);
 
     ASSERT_TRUE(view.has_value());
     EXPECT_EQ(view->get<Text>(), " A B");
@@ -112,7 +112,7 @@ TEST(MessageView, TrimsOnlyTrailingPadding) {
 TEST(MessageView, AllPaddingProducesAnEmptyViewIntoOriginalStorage) {
     const std::array data{
         byte(0x00), byte(0x00), byte(0x00), byte(0x00), byte(0x00)};
-    const auto view = binframe::MessageView<NullPaddedLayout>::create(data);
+    const auto view = bytespool::MessageView<NullPaddedLayout>::create(data);
 
     ASSERT_TRUE(view.has_value());
     const std::string_view value = view->get<NullPaddedText>();
@@ -124,7 +124,7 @@ TEST(MessageView, CharFieldReturnsAViewIntoOriginalStorage) {
     const std::array data{
         byte('X'), byte('Y'), byte('Z'), byte(' '),
         byte(' '), byte(' '), byte(' '), byte(' ')};
-    const auto view = binframe::MessageView<TextLayout>::create(data);
+    const auto view = bytespool::MessageView<TextLayout>::create(data);
 
     ASSERT_TRUE(view.has_value());
     const std::string_view value = view->get<Text>();

@@ -1,4 +1,4 @@
-#include <binframe/Field.hpp>
+#include <bytespool/Field.hpp>
 
 #include <cstddef>
 #include <cstdint>
@@ -8,20 +8,20 @@
 
 namespace {
 
-using ByteField = binframe::Field<std::uint8_t, 2>;
-using WordField = binframe::Field<std::uint16_t, 4>;
-using TextField = binframe::CharField<8, 6>;
-using TestLayout = binframe::Layout<ByteField, WordField, TextField>;
+using ByteField = bytespool::Field<std::uint8_t, 2>;
+using WordField = bytespool::Field<std::uint16_t, 4>;
+using TextField = bytespool::CharField<8, 6>;
+using TestLayout = bytespool::Layout<ByteField, WordField, TextField>;
 
-static_assert(binframe::FixedWidthUnsigned<std::uint8_t>);
-static_assert(binframe::FixedWidthUnsigned<std::uint16_t>);
-static_assert(binframe::FixedWidthUnsigned<std::uint32_t>);
-static_assert(binframe::FixedWidthUnsigned<std::uint64_t>);
-static_assert(binframe::FixedWidthSigned<std::int8_t>);
-static_assert(binframe::FixedWidthSigned<std::int16_t>);
-static_assert(binframe::FixedWidthSigned<std::int32_t>);
-static_assert(binframe::FixedWidthSigned<std::int64_t>);
-static_assert(!binframe::FixedWidthInteger<int*>);
+static_assert(bytespool::FixedWidthUnsigned<std::uint8_t>);
+static_assert(bytespool::FixedWidthUnsigned<std::uint16_t>);
+static_assert(bytespool::FixedWidthUnsigned<std::uint32_t>);
+static_assert(bytespool::FixedWidthUnsigned<std::uint64_t>);
+static_assert(bytespool::FixedWidthSigned<std::int8_t>);
+static_assert(bytespool::FixedWidthSigned<std::int16_t>);
+static_assert(bytespool::FixedWidthSigned<std::int32_t>);
+static_assert(bytespool::FixedWidthSigned<std::int64_t>);
+static_assert(!bytespool::FixedWidthInteger<int*>);
 
 static_assert(ByteField::Offset == 2);
 static_assert(ByteField::Size == 1);
@@ -34,9 +34,9 @@ static_assert(TextField::Size == 6);
 static_assert(TextField::End == 14);
 static_assert(std::same_as<TextField::ValueType, std::string_view>);
 static_assert(TestLayout::MinSize == 14);
-static_assert(binframe::FieldOf<ByteField, TestLayout>);
-static_assert(binframe::FieldOf<TextField, TestLayout>);
-static_assert(!binframe::FieldOf<binframe::Field<std::uint8_t, 20>, TestLayout>);
+static_assert(bytespool::FieldOf<ByteField, TestLayout>);
+static_assert(bytespool::FieldOf<TextField, TestLayout>);
+static_assert(!bytespool::FieldOf<bytespool::Field<std::uint8_t, 20>, TestLayout>);
 
 }  // namespace
 
