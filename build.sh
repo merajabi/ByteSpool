@@ -1,0 +1,84 @@
+#!/bin/bash
+
+# Exit immediately if a command exits with a non-zero status, 
+# treat unset variables as errors, and catch errors in pipes.
+set -euo pipefail
+
+# 1. Input Validation: Check if BUILDTYPE argument is provided
+if [ $# -lt 1 ]; then
+    echo "Error: Build type not specified."
+    echo "Usage: $0 <Release|Debug|RelWithDebInfo|MinSizeRel>"
+    exit 1
+fi
+
+BUILDTYPE=$1
+BUILDPATH=".build/${BUILDTYPE}"
+PROFILEPATH="profiles/linux_x64_gcc13_std23.Make.Static.${BUILDTYPE}"
+
+# 2. Pre-flight checks for mandatory files
+if [ ! -f "$PROFILEPATH" ]; then
+    echo "Error: Conan profile not found at '$PROFILEPATH'."
+    exit 1
+fi
+
+if [ ! -f "requirements.txt" ]; then
+    echo "Error: requirements.txt not found in the current directory."
+    exit 1
+fi
+
+echo "==> Creating Python virtual environment..."
+python3 -m venv .virt
+
+echo "==> Activating Python virtual environment..."
+source .virt/bin/activate
+
+echo "==> Installing Python requirements..."
+#python3 -m pip install --upgrade pip > /dev/null
+#python3 -m pip install -r requirements.txt > /dev/null
+python3 -m pip install "conan>=2.0,<3.0" > /dev/null
+
+echo "==> Running Conan install..."
+conan install . --output-folder="$BUILDPATH" --build=missing --profile:build "$PROFILEPATH" --profile:host "$PROFILEPATH"
+
+echo "==> Locating conanbuild.sh..."
+CONANBUILD_FILE=$(find . -iname "conanbuild.sh" | head -n 1)
+if [ -z "$CONANBUILD_FILE" ]; then
+    echo "Error: conanbuild.sh could not be found after running Conan."
+    exit 1
+fi
+CONANBUILDPATH=$(dirname "$CONANBUILD_FILE")
+
+# 3. Setup a trap to ensure cleanup happens even if a build/test step fails
+cleanup() {
+    local exit_code=$?
+    echo "==> Running cleanup..."
+    
+    # Safely try to deactivate conan environment if script was far enough along
+    if [ -n "${CONANBUILDPATH:-}" ] && [ -f "${CONANBUILDPATH}/deactivate_conanbuild.sh" ]; then
+        source "${CONANBUILDPATH}/deactivate_conanbuild.sh" || true
+    fi
+    
+    # Deactivate python venv if active
+    if command -v deactivate &> /dev/null; then
+        deactivate || true
+    fi
+    
+    exit $exit_code
+}
+trap cleanup EXIT
+
+echo "==> Activating Conan libs environment..."
+source "${CONANBUILDPATH}/conanbuild.sh"
+
+echo "==> Configuring the project with CMake..."
+cmake -S . -B "$BUILDPATH" -G "Unix Makefiles" \
+    -DCMAKE_TOOLCHAIN_FILE="${CONANBUILDPATH}/conan_toolchain.cmake" \
+    -DCMAKE_BUILD_TYPE="$BUILDTYPE"
+
+echo "==> Building the project..."
+cmake --build "$BUILDPATH" --target all
+
+echo "==> Running tests..."
+ctest --test-dir "$BUILDPATH" --output-on-failure
+
+echo "==> Build and test pipeline completed successfully!"
