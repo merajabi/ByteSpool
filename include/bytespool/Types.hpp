@@ -17,4 +17,4 @@ enum class ErrorAction { Continue, Stop };
 // Returned by the StreamReader OnFrame callback.
 using FrameOutcome = std::expected<FrameAction, ErrorCode>;
 
-}  // namespace binframe
+}  // namespace bytespool

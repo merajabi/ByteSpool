@@ -61,4 +61,4 @@ private:
     Bytes myData;
 };
 
-}  // namespace binframe
+}  // namespace bytespool

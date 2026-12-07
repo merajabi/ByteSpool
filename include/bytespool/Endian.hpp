@@ -26,7 +26,7 @@ template <FixedWidthInteger TValue>
         value = std::byteswap(value);
     } else {
         static_assert(std::endian::native == std::endian::big,
-                      "binframe requires a little-endian or big-endian host");
+                      "bytespool requires a little-endian or big-endian host");
     }
 
     if constexpr (FixedWidthSigned<TValue>) {
@@ -37,4 +37,4 @@ template <FixedWidthInteger TValue>
     }
 }
 
-}  // namespace binframe::detail
+}  // namespace bytespool::detail

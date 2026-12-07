@@ -47,4 +47,4 @@ struct ErrorContext {
     std::size_t myFrameIndex;
 };
 
-}  // namespace binframe
+}  // namespace bytespool
