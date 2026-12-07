@@ -84,4 +84,4 @@ struct Layout {
 template <typename TField, typename TLayout>
 concept FieldOf = TLayout::template contains<TField>();
 
-}  // namespace binframe
+}  // namespace bytespool
