@@ -14,6 +14,7 @@ fi
 BUILDTYPE=$1
 BUILDPATH=".build/${BUILDTYPE}"
 PROFILEPATH="profiles/linux_x64_gcc13_std23.Make.Static.${BUILDTYPE}"
+VENVPATH=".venv"
 
 # 2. Pre-flight checks for mandatory files
 if [ ! -f "$PROFILEPATH" ]; then
@@ -26,14 +27,24 @@ if [ ! -f "requirements.txt" ]; then
     exit 1
 fi
 
+if [ -d "${BUILDPATH}" ]; then
+    echo "Error: Build dir ${BUILDPATH} exists, Remove it first."
+    exit 1
+fi
+
+if [ -d "${VENVPATH}" ]; then
+    echo "Error: Python virtual env dir ${VENVPATH} exists, Remove it first."
+    exit 1
+fi
+
 echo "==> Creating Python virtual environment..."
-python3 -m venv .virt
+python3 -m venv --system-site-packages ${VENVPATH}
 
 echo "==> Activating Python virtual environment..."
-source .virt/bin/activate
+source ${VENVPATH}/bin/activate
 
 echo "==> Installing Python requirements..."
-#python3 -m pip install --upgrade pip > /dev/null
+python3 -m pip install --upgrade pip > /dev/null
 #python3 -m pip install -r requirements.txt > /dev/null
 python3 -m pip install "conan>=2.0,<3.0" > /dev/null
 
@@ -41,9 +52,9 @@ echo "==> Running Conan install..."
 conan install . --output-folder="$BUILDPATH" --build=missing --profile:build "$PROFILEPATH" --profile:host "$PROFILEPATH"
 
 echo "==> Locating conanbuild.sh..."
-CONANBUILD_FILE=$(find . -iname "conanbuild.sh" | head -n 1)
+CONANBUILD_FILE=$(find "$BUILDPATH" -iname "conanbuild.sh" | head -n 1)
 if [ -z "$CONANBUILD_FILE" ]; then
-    echo "Error: conanbuild.sh could not be found after running Conan."
+    echo "Error: conanbuild.sh could not be found under '$BUILDPATH' after running Conan."
     exit 1
 fi
 CONANBUILDPATH=$(dirname "$CONANBUILD_FILE")
