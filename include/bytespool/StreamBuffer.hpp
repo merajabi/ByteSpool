@@ -47,7 +47,7 @@ public:
     }
 
     // Reserves all currently available writable storage, ensuring at least
-    // aMinSize contiguous bytes. commit(0) releases an unused reservation.
+    // aMinSize contiguous bytes.
     [[nodiscard]] std::expected<MutableBytes, ErrorCode>
     prepareWrite(std::size_t aMinSize) {
         ensureNoReservation();
@@ -79,7 +79,6 @@ public:
     }
 
     // Commits the number of bytes actually written into the reserved span.
-    // Passing zero releases a reservation without adding data.
     void commit(std::size_t aBytesWritten) {
         if (!myHasReservation) {
             throw std::logic_error("commit called without a write reservation");
@@ -89,6 +88,15 @@ public:
         }
 
         myWritePosition += aBytesWritten;
+        myReservedSize = 0;
+        myHasReservation = false;
+    }
+
+    // Releases an unused reservation without changing the readable range.
+    void cancelWrite() {
+        if (!myHasReservation) {
+            throw std::logic_error("cancelWrite called without a write reservation");
+        }
         myReservedSize = 0;
         myHasReservation = false;
     }

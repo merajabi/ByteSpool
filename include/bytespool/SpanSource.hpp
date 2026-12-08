@@ -27,16 +27,13 @@ public:
             return std::unexpected(
                 SourceError{SourceErrorCode::InvalidReadSize, 0});
         }
-
         if (myPosition == myData.size()) {
             return std::size_t{0};
         }
 
         const std::size_t remaining = myData.size() - myPosition;
-        const std::size_t count =
-            std::min({remaining, aOutput.size(), myMaxReadSize});
-
-        std::memmove(aOutput.data(), myData.data() + myPosition, count);
+        const std::size_t count = std::min({remaining, aOutput.size(), myMaxReadSize});
+        std::memcpy(aOutput.data(), myData.data() + myPosition, count);
         myPosition += count;
         return count;
     }
