@@ -1,6 +1,5 @@
-#include <binframe/LengthPrefixedFramer.hpp>
+#include <bytespool/LengthPrefixedFramer.hpp>
 #include <cstdint>
-using Length = binframe::Field<std::uint16_t, 2>;
-using Invalid = binframe::LengthPrefixedFramer<
-    Length, 2, 64, binframe::LengthMeaning::PayloadOnly>;
+using Length = bytespool::Field<std::uint16_t, 2>;
+using Invalid = bytespool::LengthPrefixedFramer<Length, 2, 64, bytespool::LengthMeaning::PayloadOnly>;
 static_assert(sizeof(Invalid) > 0);

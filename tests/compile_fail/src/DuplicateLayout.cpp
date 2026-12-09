@@ -1,4 +1,4 @@
-#include <binframe/Field.hpp>
-using Value = binframe::Field<unsigned char, 0>;
-using Invalid = binframe::Layout<Value, Value>;
+#include <bytespool/Field.hpp>
+using Value = bytespool::Field<unsigned char, 0>;
+using Invalid = bytespool::Layout<Value, Value>;
 static_assert(Invalid::MinSize > 0);

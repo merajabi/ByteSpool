@@ -17,9 +17,6 @@
 #include <stdexcept>
 #include <vector>
 
-#undef NDEBUG
-#include <cassert>
-
 #include <gtest/gtest.h>
 
 namespace {
@@ -74,11 +71,11 @@ TEST(RefactorSmoke, Smoke) {
         },
         [](const bytespool::ErrorContext&) { return bytespool::ErrorAction::Continue; });
 
-    assert(summary.myStatus == bytespool::RunStatus::CompletedEof);
-    assert(received == 2);
-    assert(summary.myFrames == 2);
-    assert(summary.myBytesConsumed == input.size());
-    assert(summary.myTrailingBytes == 0);
+    EXPECT_EQ(summary.myStatus, bytespool::RunStatus::CompletedEof);
+    EXPECT_EQ(received, 2U);
+    EXPECT_EQ(summary.myFrames, 2U);
+    EXPECT_EQ(summary.myBytesConsumed, input.size());
+    EXPECT_EQ(summary.myTrailingBytes, 0U);
 
     const std::vector<std::byte> badInput{std::byte{1}};
     bytespool::StreamReader<bytespool::SpanSource, InvalidFramer> invalidReader{
@@ -88,24 +85,24 @@ TEST(RefactorSmoke, Smoke) {
             return bytespool::FrameAction::Continue;
         },
         [](const bytespool::ErrorContext& error) {
-            assert(error.myCode == bytespool::ErrorCode::InvalidFramerResult);
+            EXPECT_EQ(error.myCode, bytespool::ErrorCode::InvalidFramerResult);
             return bytespool::ErrorAction::Continue;
         });
-    assert(invalidSummary.myStatus == bytespool::RunStatus::StoppedByFramingError);
-    assert(invalidSummary.myTrailingBytes == 1);
+    EXPECT_EQ(invalidSummary.myStatus, bytespool::RunStatus::StoppedByFramingError);
+    EXPECT_EQ(invalidSummary.myTrailingBytes, 1U);
 
     bytespool::StreamBuffer buffer{4, 8};
     auto writable = buffer.prepareWrite(2);
-    assert(writable.has_value());
+    ASSERT_TRUE(writable.has_value());
     (*writable)[0] = std::byte{0xAA};
     (*writable)[1] = std::byte{0xBB};
     buffer.commit(2);
     buffer.consume(1);
     auto reservation = buffer.prepareWrite(4);
-    assert(reservation.has_value());
+    ASSERT_TRUE(reservation.has_value());
     buffer.cancelWrite();
-    assert(buffer.size() == 1);
-    assert(buffer.readable()[0] == std::byte{0xBB});
+    EXPECT_EQ(buffer.size(), 1U);
+    EXPECT_EQ(buffer.readable()[0], std::byte{0xBB});
 
     using Text = bytespool::CharField<2, 4>;
     using Layout = bytespool::Layout<LengthField, Text>;
@@ -113,9 +110,9 @@ TEST(RefactorSmoke, Smoke) {
         std::byte{0}, std::byte{2}, std::byte{'A'}, std::byte{'B'},
         std::byte{' '}, std::byte{' '}};
     auto view = bytespool::MessageView<Layout>::create(message);
-    assert(view.has_value());
-    assert(view->get<LengthField>() == 2);
-    assert(view->get<Text>() == "AB");
+    ASSERT_TRUE(view.has_value());
+    EXPECT_EQ(view->get<LengthField>(), 2U);
+    EXPECT_EQ(view->get<Text>(), "AB");
 
     bool secondRunRejected = false;
     try {
@@ -127,5 +124,5 @@ TEST(RefactorSmoke, Smoke) {
     } catch (const std::logic_error&) {
         secondRunRejected = true;
     }
-    assert(secondRunRejected);
+    EXPECT_TRUE(secondRunRejected);
 }

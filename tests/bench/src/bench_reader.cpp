@@ -171,8 +171,10 @@ void runSpanReader(benchmark::State& aState, const Dataset& aDataset,
         allocations += snapshot.myCount;
         allocatedBytes += snapshot.myBytes;
         peakCapacity += summary.myPeakBufferCapacity;
-        benchmark::DoNotOptimize(summary.myFrames);
-        benchmark::DoNotOptimize(summary.myBytesConsumed);
+        auto frames = summary.myFrames;
+        auto bytesConsumed = summary.myBytesConsumed;
+        benchmark::DoNotOptimize(frames);
+        benchmark::DoNotOptimize(bytesConsumed);
         benchmark::ClobberMemory();
     }
 
@@ -393,8 +395,10 @@ void BM_FileSource(benchmark::State& aState) {
         allocations += snapshot.myCount;
         allocatedBytes += snapshot.myBytes;
         peakCapacity += summary.myPeakBufferCapacity;
-        benchmark::DoNotOptimize(summary.myBytesConsumed);
-        benchmark::DoNotOptimize(summary.myFrames);
+        auto bytesConsumed = summary.myBytesConsumed;
+        auto frames = summary.myFrames;
+        benchmark::DoNotOptimize(bytesConsumed);
+        benchmark::DoNotOptimize(frames);
     }
 
     setThroughputCounters(aState, dataset, chunkSize,

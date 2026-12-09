@@ -1,3 +1,3 @@
-#include <binframe/Field.hpp>
-using Invalid = binframe::CharField<0, 0>;
+#include <bytespool/Field.hpp>
+using Invalid = bytespool::CharField<0, 0>;
 static_assert(Invalid::Size == 0);
