@@ -75,8 +75,7 @@ struct AreUniqueFields : std::true_type {};
 
 template <typename TFirst, typename... TRest>
 struct AreUniqueFields<TFirst, TRest...>
-    : std::bool_constant<(!(std::same_as<TFirst, TRest> || ...)) &&
-                         AreUniqueFields<TRest...>::value> {};
+    : std::bool_constant<(!(std::same_as<TFirst, TRest> || ...)) && AreUniqueFields<TRest...>::value> {};
 
 }  // namespace detail
 
