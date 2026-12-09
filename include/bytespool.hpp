@@ -1,3 +1,20 @@
+/**
+ * @file bytespool.hpp
+ * @brief Umbrella header exposing the complete ByteSpool public interface.
+ *
+ * @details Included by consumers that want the framing pipeline without
+ *          tracking individual headers. Include order is not significant; every
+ *          header maintains its own include dependencies.
+ *
+ * @par Layers, from lowest to highest
+ * - Types, Error       — byte spans, error codes, severities.
+ * - Field, Endian      — field descriptors, layouts, byte-order traits.
+ * - FieldCodec, MessageView — typed decoding over a validated layout.
+ * - FramerPolicy, LengthPrefixedFramer — frame boundary detection.
+ * - Source, SpanSource, FileSource — byte input.
+ * - StreamBuffer, StreamReader — buffering and the end-to-end pipeline.
+ */
+
 #pragma once
 
 #include "bytespool/StreamReader.hpp"
