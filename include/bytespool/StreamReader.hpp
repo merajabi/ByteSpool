@@ -1,3 +1,8 @@
+/**
+ * @file StreamReader.hpp
+ * @brief High-level streaming reader pipeline engine.
+ */
+
 #pragma once
 
 #include "Error.hpp"
@@ -22,13 +27,23 @@
 
 namespace bytespool {
 
+/// Callback action result indicating whether to continue or abort parsing.
 enum class FrameAction { Continue, Stop };
+/// Error callback result indicating whether to continue or abort after framing/system error.
 enum class ErrorAction { Continue, Stop };
 
-// A frame callback may report only errors that leave the frame boundary known.
+/**
+ * @brief Categorization of non-system framing errors.
+ */
 enum class FrameFailure { UnknownType, MessageTooShort, HandlerFailed };
+/// Outcome of frame processing by a user callback.
 using FrameOutcome = std::expected<FrameAction, FrameFailure>;
 
+/**
+ * @brief Maps non-system framing errors to top-level ErrorCodes.
+ * @param[in] aFailure Mapping source.
+ * @return Associated ErrorCode.
+ */
 [[nodiscard]] constexpr ErrorCode toErrorCode(FrameFailure aFailure) noexcept {
     switch (aFailure) {
         case FrameFailure::UnknownType:
@@ -41,17 +56,27 @@ using FrameOutcome = std::expected<FrameAction, FrameFailure>;
     return ErrorCode::HandlerFailed;
 }
 
+/**
+ * @brief Reader operational parameters.
+ */
 struct ReaderConfig {
-    std::size_t myChunkSize{1U << 20U};
+    std::size_t myChunkSize{1U << 20U}; ///< Input chunk size per read operation.
 };
 
+/**
+ * @brief Diagnostic information about a processed frame.
+ */
 struct FrameInfo {
-    std::size_t myIndex{0};
-    std::size_t myByteOffset{0};
+    std::size_t myIndex{0};       ///< Sequential frame index.
+    std::size_t myByteOffset{0};  ///< Byte offset in input stream where the frame begins.
 
+    /// Default equality comparison.
     friend constexpr bool operator==(const FrameInfo&, const FrameInfo&) = default;
 };
 
+/**
+ * @brief Outcome of a StreamReader run.
+ */
 enum class RunStatus {
     CompletedEof,
     CompletedWithTrailingBytes,
@@ -62,20 +87,28 @@ enum class RunStatus {
     CallbackFailed
 };
 
+/**
+ * @brief Aggregate diagnostic summary of a processing run.
+ */
 struct RunSummary {
-    RunStatus myStatus{RunStatus::CompletedEof};
-    std::size_t myFrames{0};
-    std::size_t myBytesConsumed{0};
-    std::size_t myTrailingBytes{0};
-    std::size_t myErrors{0};
-    std::array<std::size_t, ErrorCodeCount> myErrorsByCode{};
-    std::optional<SourceError> mySourceError;
-    std::exception_ptr myCallbackException;
-    std::size_t myPeakBufferCapacity{0};
+    RunStatus myStatus{RunStatus::CompletedEof}; ///< Final run status.
+    std::size_t myFrames{0};                     ///< Total frames processed.
+    std::size_t myBytesConsumed{0};              ///< Total bytes consumed by parsed frames.
+    std::size_t myTrailingBytes{0};              ///< Bytes remaining in buffer at EOF.
+    std::size_t myErrors{0};                     ///< Total number of errors encountered.
+    std::array<std::size_t, ErrorCodeCount> myErrorsByCode{}; ///< Errors grouped by code.
+    std::optional<SourceError> mySourceError;    ///< Captured I/O source error, if any.
+    std::exception_ptr myCallbackException;      ///< Exception from user callback, if any.
+    std::size_t myPeakBufferCapacity{0};         ///< Peak internal buffer size observed.
 };
 
 namespace detail {
 
+/**
+ * @brief Maps internal errors to high-level RunStatus.
+ * @param[in] aCode Triggering ErrorCode.
+ * @return Mapping RunStatus.
+ */
 [[nodiscard]] constexpr RunStatus statusFor(ErrorCode aCode) noexcept {
     switch (aCode) {
         case ErrorCode::FrameTooLarge:
@@ -98,6 +131,9 @@ namespace detail {
     return RunStatus::StoppedByFramingError;
 }
 
+/**
+ * @brief Records diagnostic state during a streaming pass.
+ */
 class RunRecorder {
 public:
     void recordFrame(std::size_t aFrameLength) noexcept {
@@ -143,6 +179,9 @@ private:
     RunSummary mySummary{};
 };
 
+/**
+ * @brief Guard wrapper around user-provided callbacks.
+ */
 template <typename TCallback, typename... TArgs>
     requires std::invocable<TCallback&, TArgs...>
 [[nodiscard]] auto invokeGuarded(TCallback& aCallback, TArgs&&... aArgs) noexcept
@@ -159,30 +198,54 @@ template <typename TCallback, typename... TArgs>
 
 }  // namespace detail
 
-// OnFrame: FrameOutcome(Bytes frame, const FrameInfo&)
-// OnError: ErrorAction(const ErrorContext&)
+/**
+ * @brief Concept verifying a callback type handles frame processing outcomes.
+ */
 template <typename TCallback>
 concept FrameCallback =
     std::invocable<TCallback&, Bytes, const FrameInfo&> &&
     std::convertible_to<
         std::invoke_result_t<TCallback&, Bytes, const FrameInfo&>, FrameOutcome>;
 
+/**
+ * @brief Concept verifying a callback type handles error conditions.
+ */
 template <typename TCallback>
 concept ErrorCallback =
     std::invocable<TCallback&, const ErrorContext&> &&
     std::convertible_to<std::invoke_result_t<TCallback&, const ErrorContext&>, ErrorAction>;
 
-// Drives a source and framer. A reader is single-use. Frame views passed to
-// callbacks are valid only until the callback returns.
+/**
+ * @brief Drives a ByteSource and FramerPolicy to extract frames.
+ * @details A reader instance is intended for single-use. The byte views passed
+ *          to callbacks are valid only until the callback returns.
+ * @tparam TSource Source type (must satisfy ByteSource).
+ * @tparam TFramer Framer implementation (must satisfy FramerPolicy).
+ */
 template <ByteSource TSource, FramerPolicy TFramer>
 class StreamReader {
 public:
+    /**
+     * @brief Constructs a new reader.
+     * @param[in] aSource Data input source.
+     * @param[in] aFramer Framing parsing logic.
+     * @param[in] aConfig Reader runtime configuration.
+     */
     StreamReader(TSource aSource, TFramer aFramer, ReaderConfig aConfig = {})
         : mySource(std::move(aSource)),
           myFramer(std::move(aFramer)),
           myConfig(aConfig),
           myBuffer(aConfig.myChunkSize, requiredCapacity(aConfig.myChunkSize)) {}
 
+    /**
+     * @brief Runs the streaming parser until the source is exhausted or aborted.
+     * @tparam TOnFrame Type of the frame-processing callback.
+     * @tparam TOnError Type of the error-processing callback.
+     * @param[in] aOnFrame Frame processing function.
+     * @param[in] aOnError Error handler function.
+     * @return Summary of the parsing execution.
+     * @throws std::logic_error if called more than once.
+     */
     template <FrameCallback TOnFrame, ErrorCallback TOnError>
     [[nodiscard]] RunSummary run(TOnFrame&& aOnFrame, TOnError&& aOnError) {
         if (myHasRun) {
@@ -249,8 +312,6 @@ private:
             }
 
             const std::size_t frameLength = result.length();
-            // Note: frameLength == 0 check is kept as a defense, though FrameResult::complete(0)
-            // is now prohibited by construction.
             if (frameLength == 0 || frameLength > TFramer::MaxFrameSize ||
                 frameLength > available.size()) {
                 stopWithError(aRecorder, ErrorCode::InvalidFramerResult,
@@ -264,7 +325,6 @@ private:
             const Bytes frame = available.first(frameLength);
             auto invocation = detail::invokeGuarded(aOnFrame, frame, frameInfo);
 
-            // The callback no longer holds a valid view after it returns.
             myBuffer.consume(frameLength);
             aRecorder.recordFrame(frameLength);
 

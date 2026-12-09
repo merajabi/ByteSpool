@@ -2,3 +2,5 @@ working/
 plans/
 validation/
 .*/
+CMakeUserPresets.json
+doxy/

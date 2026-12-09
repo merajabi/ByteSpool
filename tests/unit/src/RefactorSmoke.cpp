@@ -19,10 +19,37 @@
 
 #include <gtest/gtest.h>
 
+/**
+ * @file RefactorSmoke.cpp
+ * @brief Gtest suite replacing the old hand-written REFACTOR_SMOKE main().
+ *
+ * @details The old harness used a bare main with #undef NDEBUG to bypass
+ *          NDDEBUG assertions. The gtest suite keeps the same coverage, works
+ *          with assertions enabled, and reports per-check failures.
+ *
+ * @par What it covers
+ * - Interface contract assertions (ByteSource/FramerPolicy over every concrete
+ *   source and framer type).
+ * - A full StreamReader run over two frames with a 2-byte source cap and 3-byte
+ *   chunk size.
+ * - The zero-length/zero-consume framer contract (InvalidFramerResult) and that
+ *   it stops the run with the byte retained.
+ * - StreamBuffer: reserve, commit, partial consume, and a reservation that is
+ *   cancelled after a failed re-reservation.
+ * - MessageView over a mixed layout (length field + fixed-char text) with
+ *   trailing spaces trimmed.
+ * - That run() is single-use and throws std::logic_error on the second call.
+ */
+
 namespace {
 using LengthField = bytespool::Field<std::uint16_t, 0>;
 using Framer = bytespool::LengthPrefixedFramer<LengthField, 2, 64, bytespool::LengthMeaning::PayloadOnly>;
 
+/**
+ * @brief Builds one big-endian length-prefixed frame from a payload literal.
+ * @param[in] payload Payload bytes.
+ * @return Frame bytes: two-byte length followed by the payload.
+ */
 std::vector<std::byte> makeFrame(std::initializer_list<unsigned int> payload) {
     std::vector<std::byte> result;
     const auto length = static_cast<std::uint16_t>(payload.size());
@@ -32,6 +59,9 @@ std::vector<std::byte> makeFrame(std::initializer_list<unsigned int> payload) {
     return result;
 }
 
+/**
+ * @brief Framer that always reports NeedMore with a 4-byte frame cap.
+ */
 struct NeedMoreFramer {
     static constexpr std::size_t MaxFrameSize = 4;
     bytespool::FrameResult frame(bytespool::Bytes) const noexcept {
@@ -39,6 +69,10 @@ struct NeedMoreFramer {
     }
 };
 
+/**
+ * @brief Framer that reports length 0 for any non-empty buffer.
+ * @details Validates the reader's rejection of a zero-length frame.
+ */
 struct InvalidFramer {
     static constexpr std::size_t MaxFrameSize = 64;
     bytespool::FrameResult frame(bytespool::Bytes aData) const noexcept {
@@ -49,6 +83,28 @@ struct InvalidFramer {
 
 }  // namespace
 
+/**
+ * @test
+ * @brief End-to-end pipeline smoke test: frames, buffer reuse, message decoding, single use.
+ *
+ * @details Arrange: two frames (2 and 1 bytes) in a span, a framer with a 64-byte
+ *          cap, a 2-byte source cap and 3-byte chunk; a framer returning length
+ *          0; a 4/8-byte StreamBuffer; and a 6-byte message for a layout of a
+ *          length field plus a 4-byte CharField.
+ * Act: run the reader, exercise the invalid framer, reserve/commit/consume/
+ * cancel on the buffer, create and read the message view, then run the reader
+ * again inside a try block.
+ * Assert: CompletedEof with both frames and the full byte count, zero trailing
+ * bytes; the invalid framer yields StoppedByFramingError with 1 trailing byte and
+ * an InvalidFramerResult error; the buffer retains the single byte BB after the
+ * operations; the message view reads 2 and "AB"; the second run throws
+ * std::logic_error.
+ *
+ * @par Why this matters
+ * This is the cheapest end-to-end check that the public headers and types still
+ * compose after a refactor. It also replaces the removed REFACTOR_SMOKE main(),
+ * which used #undef NDEBUG and so silently disabled assertions.
+ */
 TEST(RefactorSmoke, Smoke) {
     static_assert(bytespool::ByteSource<bytespool::SpanSource>);
     static_assert(bytespool::ByteSource<bytespool::FileSource>);

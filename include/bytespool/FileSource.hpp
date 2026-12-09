@@ -1,3 +1,8 @@
+/**
+ * @file FileSource.hpp
+ * @brief File-based sequential byte source.
+ */
+
 #pragma once
 
 #include "Source.hpp"
@@ -11,11 +16,19 @@
 
 namespace bytespool {
 
-// Sequential binary file source. read() never throws and reports I/O errors as values.
-// SourceError::mySystemError carries errno, which is best-effort: iostreams do not
-// reliably set it, so the value may be 0 or stale even on a real failure.
+/**
+ * @brief Sequential binary file source.
+ * @details Operations never throw and report I/O errors as values.
+ * @note Error reporting using errno is best-effort: iostreams do not reliably set errno;
+ *       the value may be 0 or stale even on actual failure.
+ */
 class FileSource {
 public:
+    /**
+     * @brief Opens a file for binary reading.
+     * @param[in] aPath Path to the input file.
+     * @return Expected FileSource on success, or SourceError (OpenFailed) with system context.
+     */
     [[nodiscard]] static std::expected<FileSource, SourceError>
     open(const std::filesystem::path& aPath) {
         errno = 0;
@@ -27,6 +40,11 @@ public:
         return FileSource{std::move(stream)};
     }
 
+    /**
+     * @brief Reads data from the file stream.
+     * @param[in,out] aOutput Buffer to populate.
+     * @return Bytes read, or SourceError on I/O failure.
+     */
     [[nodiscard]] ReadResult read(MutableBytes aOutput) noexcept {
         if (aOutput.empty()) {
             return std::unexpected(
@@ -62,15 +80,24 @@ public:
     }
 
 private:
+    /**
+     * @brief Private constructor.
+     * @param[in] aStream Opened ifstream.
+     */
     explicit FileSource(std::ifstream aStream) : myStream(std::move(aStream)) {}
 
+    /**
+     * @brief Constructs read failure error from errno.
+     * @return SourceError with ReadFailed code.
+     */
     [[nodiscard]] static ReadResult readFailure() noexcept {
         return std::unexpected(SourceError{SourceErrorCode::ReadFailed, errno});
     }
 
-    std::ifstream myStream;
+    std::ifstream myStream; ///< Underlying file stream.
 };
 
+/// Verify FileSource satisfies the ByteSource concept.
 static_assert(ByteSource<FileSource>);
 
 }  // namespace bytespool

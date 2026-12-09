@@ -1,3 +1,8 @@
+/**
+ * @file SpanSource.hpp
+ * @brief In-memory non-owning span-based byte source.
+ */
+
 #pragma once
 
 #include "Source.hpp"
@@ -10,9 +15,18 @@
 
 namespace bytespool {
 
-// Non-owning in-memory source. The referenced bytes must outlive the source.
+/**
+ * @brief Non-owning in-memory byte source.
+ * @details The referenced byte span must outlive this source instance.
+ */
 class SpanSource {
 public:
+    /**
+     * @brief Constructs a source over a static byte span.
+     * @param[in] aData Non-owning span of bytes to read from.
+     * @param[in] aMaxReadSize Maximum chunk size allowed per read operation (defaults to max).
+     * @throws std::invalid_argument if aMaxReadSize is zero.
+     */
     explicit SpanSource(
         Bytes aData,
         std::size_t aMaxReadSize = std::numeric_limits<std::size_t>::max())
@@ -22,6 +36,11 @@ public:
         }
     }
 
+    /**
+     * @brief Copies up to aMaxReadSize bytes into aOutput.
+     * @param[in,out] aOutput Target buffer to fill.
+     * @return Number of bytes copied, or SourceError on invalid read size.
+     */
     [[nodiscard]] ReadResult read(MutableBytes aOutput) noexcept {
         if (aOutput.empty()) {
             return std::unexpected(
@@ -39,11 +58,12 @@ public:
     }
 
 private:
-    Bytes myData;
-    std::size_t myPosition{0};
-    std::size_t myMaxReadSize;
+    Bytes myData;             ///< View of underlying byte buffer.
+    std::size_t myPosition{0}; ///< Current read position offset.
+    std::size_t myMaxReadSize;  ///< Constraint on bytes read per invocation.
 };
 
+/// Verify SpanSource satisfies the ByteSource concept.
 static_assert(ByteSource<SpanSource>);
 
 }  // namespace bytespool

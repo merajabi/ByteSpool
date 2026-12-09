@@ -1,3 +1,11 @@
+/**
+ * @file OffsetOverflow.cpp
+ * @brief Negative compile fixture: an offset that overflows the layout size is rejected.
+ *
+ * @details Uses SIZE_MAX as the field offset; the end computation overflows and
+ *          the constraint fires at compile time.
+ */
+
 #include <bytespool/Field.hpp>
 #include <cstddef>
 #include <cstdint>

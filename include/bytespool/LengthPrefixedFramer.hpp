@@ -1,3 +1,8 @@
+/**
+ * @file LengthPrefixedFramer.hpp
+ * @brief Length-prefixed framing policy implementation.
+ */
+
 #pragma once
 
 #include "Field.hpp"
@@ -10,10 +15,18 @@
 
 namespace bytespool {
 
+/**
+ * @brief Defines whether the declared length includes only the payload or the entire frame.
+ */
 enum class LengthMeaning { PayloadOnly, WholeFrame };
 
-// Frame = [fixed header][payload]. The length field is contained in the header.
-// LengthMeaning is intentionally explicit at every instantiation.
+/**
+ * @brief Length-prefixed frame extraction policy implementing FramerPolicy.
+ * @tparam TLengthField Field descriptor representing the length integer.
+ * @tparam THeaderSize Size of the fixed header containing the length field in bytes.
+ * @tparam TMaxFrameSize Maximum allowed frame size in bytes.
+ * @tparam TMeaning Whether length counts payload only or whole frame.
+ */
 template <UnsignedField TLengthField, std::size_t THeaderSize,
           std::size_t TMaxFrameSize, LengthMeaning TMeaning>
 class LengthPrefixedFramer {
@@ -24,9 +37,14 @@ class LengthPrefixedFramer {
                   "maximum frame size must hold at least the header");
 
 public:
-    static constexpr std::size_t HeaderSize = THeaderSize;
-    static constexpr std::size_t MaxFrameSize = TMaxFrameSize;
+    static constexpr std::size_t HeaderSize = THeaderSize;       ///< Fixed header size in bytes.
+    static constexpr std::size_t MaxFrameSize = TMaxFrameSize;   ///< Maximum frame size in bytes.
 
+    /**
+     * @brief Attempts to frame a message from the provided byte buffer.
+     * @param[in] aData Available byte buffer.
+     * @return FrameResult indicating completion, need for more bytes, or framing error.
+     */
     [[nodiscard]] FrameResult frame(Bytes aData) const noexcept {
         if (aData.size() < HeaderSize) {
             return FrameResult::needMore();
