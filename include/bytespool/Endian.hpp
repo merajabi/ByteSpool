@@ -10,31 +10,35 @@
 #include <cstring>
 #include <type_traits>
 
+static_assert(std::endian::native == std::endian::little ||
+                  std::endian::native == std::endian::big,
+              "ByteSpool supports little-endian and big-endian hosts");
+
 namespace bytespool::detail {
 
-// Internal primitive used by MessageView after its bounds have been validated.
-// aData must contain at least sizeof(TValue) bytes at its beginning.
-template <FixedWidthInteger TValue>
-[[nodiscard]] inline TValue loadBigEndian(Bytes aData) noexcept {
-    assert(aData.size() >= sizeof(TValue));
+template <typename TByteOrder>
+struct ByteOrderTraits;
 
-    using UnsignedValue = std::make_unsigned_t<TValue>;
-    UnsignedValue value{};
-    std::memcpy(&value, aData.data(), sizeof(value));
+template <>
+struct ByteOrderTraits<BigEndian> {
+    template <FixedWidthInteger TValue>
+    [[nodiscard]] static TValue load(Bytes aData) noexcept {
+        assert(aData.size() >= sizeof(TValue));
 
-    if constexpr (std::endian::native == std::endian::little) {
-        value = std::byteswap(value);
-    } else {
-        static_assert(std::endian::native == std::endian::big,
-                      "bytespool requires a little-endian or big-endian host");
+        using UnsignedValue = std::make_unsigned_t<TValue>;
+        UnsignedValue value{};
+        std::memcpy(&value, aData.data(), sizeof(value));
+
+        if constexpr (std::endian::native == std::endian::little) {
+            value = std::byteswap(value);
+        }
+
+        if constexpr (FixedWidthSigned<TValue>) {
+            return std::bit_cast<TValue>(value);
+        } else {
+            return value;
+        }
     }
-
-    if constexpr (FixedWidthSigned<TValue>) {
-        // C++20 and later require two's-complement signed integer representation.
-        return std::bit_cast<TValue>(value);
-    } else {
-        return value;
-    }
-}
+};
 
 }  // namespace bytespool::detail

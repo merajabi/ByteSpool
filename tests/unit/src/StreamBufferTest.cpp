@@ -1,9 +1,12 @@
-#include <bytespool.hpp>
+#include <bytespool/StreamBuffer.hpp>
 
 #include <algorithm>
 #include <array>
 #include <cstddef>
 #include <stdexcept>
+#include <cstdint>
+#include <random>
+#include <vector>
 
 #include <gtest/gtest.h>
 
@@ -14,9 +17,8 @@ std::byte byte(unsigned int aValue) {
 }
 
 bool writeBytes(bytespool::MutableBytes aDestination,
-                const std::array<std::byte, 6>& aSource,
-                std::size_t aCount) {
-    if (aDestination.size() < aCount) {
+                bytespool::Bytes aSource, std::size_t aCount) {
+    if (aDestination.size() < aCount || aSource.size() < aCount) {
         return false;
     }
     std::copy_n(aSource.begin(), aCount, aDestination.begin());
@@ -36,7 +38,7 @@ TEST(StreamBuffer, PrepareWriteReturnsTheAvailableWritableSpan) {
 
     ASSERT_TRUE(reservation.has_value());
     EXPECT_EQ(reservation->size(), 4U);
-    buffer.commit(0);
+    buffer.cancelWrite();
     EXPECT_EQ(buffer.size(), 0U);
 }
 
@@ -84,7 +86,7 @@ TEST(StreamBuffer, FullyConsumedBufferResetsItsPositions) {
     auto nextWrite = buffer.prepareWrite(4);
     ASSERT_TRUE(nextWrite.has_value());
     EXPECT_EQ(nextWrite->size(), 4U);
-    buffer.commit(0);
+    buffer.cancelWrite();
 }
 
 TEST(StreamBuffer, CompactPreservesUnreadBytesAndReclaimsPrefix) {
@@ -107,7 +109,7 @@ TEST(StreamBuffer, CompactPreservesUnreadBytesAndReclaimsPrefix) {
     auto writable = buffer.prepareWrite(4);
     ASSERT_TRUE(writable.has_value());
     EXPECT_EQ(writable->size(), 4U);
-    buffer.commit(0);
+    buffer.cancelWrite();
 }
 
 TEST(StreamBuffer, RepeatedCompactionPreservesTheRemainingSequence) {
@@ -146,7 +148,7 @@ TEST(StreamBuffer, PrepareWriteCompactsBeforeGrowing) {
     EXPECT_LE(buffer.capacity(), 8U);
     EXPECT_EQ(buffer.readable()[0], byte(2));
     EXPECT_EQ(buffer.readable()[1], byte(3));
-    buffer.commit(0);
+    buffer.cancelWrite();
 }
 
 TEST(StreamBuffer, GrowsFromZeroInitialCapacity) {
@@ -157,7 +159,7 @@ TEST(StreamBuffer, GrowsFromZeroInitialCapacity) {
     ASSERT_TRUE(reservation.has_value());
     EXPECT_GE(reservation->size(), 1U);
     EXPECT_LE(buffer.capacity(), 4U);
-    buffer.commit(0);
+    buffer.cancelWrite();
 }
 
 TEST(StreamBuffer, RejectsWritesThatWouldExceedTheMaximumCapacity) {
@@ -184,7 +186,7 @@ TEST(StreamBuffer, AllowsOnlyOneOutstandingReservation) {
     ASSERT_TRUE(reservation.has_value());
 
     EXPECT_THROW((void)buffer.prepareWrite(1), std::logic_error);
-    buffer.commit(0);
+    buffer.cancelWrite();
 }
 
 TEST(StreamBuffer, RejectsCommitWithoutReservationAndOverCommit) {
@@ -197,7 +199,7 @@ TEST(StreamBuffer, RejectsCommitWithoutReservationAndOverCommit) {
     EXPECT_THROW(buffer.commit(reservation->size() + 1), std::out_of_range);
 
     // The failed commit leaves the reservation intact, so it can be released.
-    buffer.commit(0);
+    buffer.cancelWrite();
 }
 
 TEST(StreamBuffer, RejectsConsumingMoreThanReadableBytes) {
@@ -213,5 +215,88 @@ TEST(StreamBuffer, DoesNotAllowMutationDuringAWriteReservation) {
 
     EXPECT_THROW(buffer.consume(0), std::logic_error);
     EXPECT_THROW(buffer.compact(), std::logic_error);
-    buffer.commit(0);
+    buffer.cancelWrite();
+}
+
+
+TEST(StreamBuffer, CancelWriteReleasesReservationWithoutChangingContents) {
+    bytespool::StreamBuffer buffer(8, 16);
+    const std::array source{byte(1), byte(2), byte(3)};
+    auto initial = buffer.prepareWrite(3);
+    ASSERT_TRUE(initial.has_value());
+    ASSERT_TRUE(writeBytes(*initial, source, source.size()));
+    buffer.commit(source.size());
+
+    auto reservation = buffer.prepareWrite(4);
+    ASSERT_TRUE(reservation.has_value());
+    buffer.cancelWrite();
+
+    ASSERT_EQ(buffer.size(), source.size());
+    EXPECT_TRUE(std::equal(buffer.readable().begin(), buffer.readable().end(),
+                           source.begin(), source.end()));
+    EXPECT_THROW(buffer.cancelWrite(), std::logic_error);
+}
+
+TEST(StreamBuffer, ModelBasedOperationsPreserveTheByteSequence) {
+    constexpr std::size_t maxCapacity = 256;
+    bytespool::StreamBuffer buffer(8, maxCapacity);
+    std::vector<std::byte> oracle;
+    std::mt19937 random{0xB17E5U};
+
+    const auto verify = [&] {
+        EXPECT_EQ(buffer.size(), oracle.size());
+        EXPECT_LE(buffer.capacity(), maxCapacity);
+        EXPECT_GE(buffer.capacity(), buffer.size());
+        EXPECT_TRUE(std::equal(buffer.readable().begin(), buffer.readable().end(),
+                               oracle.begin(), oracle.end()));
+    };
+
+    for (std::size_t operation = 0; operation < 3000; ++operation) {
+        switch (random() % 4U) {
+            case 0U: {
+                const std::size_t minimum = 1U + random() % 20U;
+                auto reservation = buffer.prepareWrite(minimum);
+                if (oracle.size() + minimum > maxCapacity) {
+                    ASSERT_FALSE(reservation.has_value());
+                    EXPECT_EQ(reservation.error(), bytespool::ErrorCode::LimitExceeded);
+                    break;
+                }
+
+                ASSERT_TRUE(reservation.has_value());
+                const std::size_t count = reservation->empty()
+                    ? 0U
+                    : static_cast<std::size_t>(random()) % (reservation->size() + 1U);
+                for (std::size_t index = 0; index < count; ++index) {
+                    const auto value = static_cast<unsigned int>(random() & 0xFFU);
+                    (*reservation)[index] = byte(value);
+                    oracle.push_back(byte(value));
+                }
+                buffer.commit(count);
+                break;
+            }
+            case 1U: {
+                const std::size_t count = oracle.empty()
+                    ? 0U
+                    : static_cast<std::size_t>(random()) % (oracle.size() + 1U);
+                buffer.consume(count);
+                oracle.erase(oracle.begin(), oracle.begin() + static_cast<std::ptrdiff_t>(count));
+                break;
+            }
+            case 2U:
+                buffer.compact();
+                break;
+            case 3U: {
+                auto reservation = buffer.prepareWrite(1);
+                if (reservation) {
+                    buffer.cancelWrite();
+                } else {
+                    EXPECT_EQ(reservation.error(), bytespool::ErrorCode::LimitExceeded);
+                }
+                break;
+            }
+            default:
+                FAIL() << "unreachable random operation";
+        }
+        verify();
+    }
 }

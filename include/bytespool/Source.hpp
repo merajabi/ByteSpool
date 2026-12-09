@@ -11,16 +11,17 @@ namespace bytespool {
 enum class SourceErrorCode { OpenFailed, ReadFailed, InvalidReadSize };
 
 struct SourceError {
-    SourceErrorCode myCode;
+    SourceErrorCode myCode{};
     int mySystemError{0};
+
+    friend constexpr bool operator==(const SourceError&, const SourceError&) = default;
 };
 
-// A zero-byte result means clean EOF. Sources must not throw from read().
 using ReadResult = std::expected<std::size_t, SourceError>;
 
 template <typename TSource>
 concept ByteSource = requires(TSource aSource, MutableBytes aOutput) {
-    { aSource.read(aOutput) } -> std::same_as<ReadResult>;
+    { aSource.read(aOutput) } noexcept -> std::same_as<ReadResult>;
 };
 
 }  // namespace bytespool

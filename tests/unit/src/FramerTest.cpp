@@ -1,4 +1,5 @@
-#include <bytespool.hpp>
+#include <bytespool/LengthPrefixedFramer.hpp>
+#include <bytespool/FramerPolicy.hpp>
 
 #include <array>
 #include <cstddef>
@@ -36,7 +37,7 @@ TEST(Framer, RequiresTheCompleteFixedHeaderBeforeReadingLength) {
 
     const auto result = PayloadFramer{}.frame(data);
 
-    EXPECT_EQ(result.myKind, bytespool::FrameResult::Kind::NeedMore);
+    EXPECT_EQ(result.kind(), bytespool::FrameResult::Kind::NeedMore);
 }
 
 TEST(Framer, RequiresAllBytesOfADeclaredPayload) {
@@ -44,7 +45,7 @@ TEST(Framer, RequiresAllBytesOfADeclaredPayload) {
 
     const auto result = PayloadFramer{}.frame(data);
 
-    EXPECT_EQ(result.myKind, bytespool::FrameResult::Kind::NeedMore);
+    EXPECT_EQ(result.kind(), bytespool::FrameResult::Kind::NeedMore);
 }
 
 TEST(Framer, CompletesWhenTheEntireFrameIsAvailable) {
@@ -53,8 +54,8 @@ TEST(Framer, CompletesWhenTheEntireFrameIsAvailable) {
 
     const auto result = PayloadFramer{}.frame(data);
 
-    EXPECT_EQ(result.myKind, bytespool::FrameResult::Kind::Complete);
-    EXPECT_EQ(result.myLength, 5U);
+    EXPECT_EQ(result.kind(), bytespool::FrameResult::Kind::Complete);
+    EXPECT_EQ(result.length(), 5U);
 }
 
 TEST(Framer, AcceptsAZeroLengthPayload) {
@@ -62,8 +63,8 @@ TEST(Framer, AcceptsAZeroLengthPayload) {
 
     const auto result = PayloadFramer{}.frame(data);
 
-    EXPECT_EQ(result.myKind, bytespool::FrameResult::Kind::Complete);
-    EXPECT_EQ(result.myLength, 2U);
+    EXPECT_EQ(result.kind(), bytespool::FrameResult::Kind::Complete);
+    EXPECT_EQ(result.length(), 2U);
 }
 
 TEST(Framer, AcceptsTheLargestConfiguredPayload) {
@@ -73,8 +74,8 @@ TEST(Framer, AcceptsTheLargestConfiguredPayload) {
 
     const auto result = PayloadFramer{}.frame(data);
 
-    EXPECT_EQ(result.myKind, bytespool::FrameResult::Kind::Complete);
-    EXPECT_EQ(result.myLength, 8U);
+    EXPECT_EQ(result.kind(), bytespool::FrameResult::Kind::Complete);
+    EXPECT_EQ(result.length(), 8U);
 }
 
 TEST(Framer, RejectsPayloadThatWouldExceedTheMaximumFrameSize) {
@@ -82,8 +83,8 @@ TEST(Framer, RejectsPayloadThatWouldExceedTheMaximumFrameSize) {
 
     const auto result = PayloadFramer{}.frame(data);
 
-    ASSERT_EQ(result.myKind, bytespool::FrameResult::Kind::Error);
-    EXPECT_EQ(result.myError, bytespool::ErrorCode::FrameTooLarge);
+    ASSERT_EQ(result.kind(), bytespool::FrameResult::Kind::Error);
+    EXPECT_EQ(result.error(), bytespool::ErrorCode::FrameTooLarge);
 }
 
 TEST(Framer, WaitsForTheWholeHeaderEvenWhenTheLengthFieldIsPresent) {
@@ -91,7 +92,7 @@ TEST(Framer, WaitsForTheWholeHeaderEvenWhenTheLengthFieldIsPresent) {
 
     const auto result = WholeFrameFramer{}.frame(data);
 
-    EXPECT_EQ(result.myKind, bytespool::FrameResult::Kind::NeedMore);
+    EXPECT_EQ(result.kind(), bytespool::FrameResult::Kind::NeedMore);
 }
 
 TEST(Framer, WholeFrameLengthCannotBeSmallerThanTheHeader) {
@@ -99,8 +100,8 @@ TEST(Framer, WholeFrameLengthCannotBeSmallerThanTheHeader) {
 
     const auto result = WholeFrameFramer{}.frame(data);
 
-    ASSERT_EQ(result.myKind, bytespool::FrameResult::Kind::Error);
-    EXPECT_EQ(result.myError, bytespool::ErrorCode::FrameTooShort);
+    ASSERT_EQ(result.kind(), bytespool::FrameResult::Kind::Error);
+    EXPECT_EQ(result.error(), bytespool::ErrorCode::FrameTooShort);
 }
 
 TEST(Framer, WholeFrameLengthCannotExceedTheMaximum) {
@@ -108,8 +109,8 @@ TEST(Framer, WholeFrameLengthCannotExceedTheMaximum) {
 
     const auto result = WholeFrameFramer{}.frame(data);
 
-    ASSERT_EQ(result.myKind, bytespool::FrameResult::Kind::Error);
-    EXPECT_EQ(result.myError, bytespool::ErrorCode::FrameTooLarge);
+    ASSERT_EQ(result.kind(), bytespool::FrameResult::Kind::Error);
+    EXPECT_EQ(result.error(), bytespool::ErrorCode::FrameTooLarge);
 }
 
 TEST(Framer, WholeFrameUsesTheDeclaredLengthAsTheTotalFrameSize) {
@@ -119,14 +120,14 @@ TEST(Framer, WholeFrameUsesTheDeclaredLengthAsTheTotalFrameSize) {
 
     const auto result = WholeFrameFramer{}.frame(data);
 
-    ASSERT_EQ(result.myKind, bytespool::FrameResult::Kind::NeedMore);
+    ASSERT_EQ(result.kind(), bytespool::FrameResult::Kind::NeedMore);
 
     const std::array completeData{
         byte(0xAA), byte(0x00), byte(0x06), byte(0xBB),
         byte(0x10), byte(0x20)};
     const auto complete = WholeFrameFramer{}.frame(completeData);
-    EXPECT_EQ(complete.myKind, bytespool::FrameResult::Kind::Complete);
-    EXPECT_EQ(complete.myLength, 6U);
+    EXPECT_EQ(complete.kind(), bytespool::FrameResult::Kind::Complete);
+    EXPECT_EQ(complete.length(), 6U);
 }
 
 TEST(Framer, ComparesWideLengthInItsNativeUnsignedTypeBeforeConverting) {
@@ -136,33 +137,21 @@ TEST(Framer, ComparesWideLengthInItsNativeUnsignedTypeBeforeConverting) {
 
     const auto result = WidePayloadFramer{}.frame(data);
 
-    ASSERT_EQ(result.myKind, bytespool::FrameResult::Kind::Error);
-    EXPECT_EQ(result.myError, bytespool::ErrorCode::FrameTooLarge);
+    ASSERT_EQ(result.kind(), bytespool::FrameResult::Kind::Error);
+    EXPECT_EQ(result.error(), bytespool::ErrorCode::FrameTooLarge);
 }
 
-TEST(Framer, BufferCanGrowBeyondTheInitialReadChunkForALargeFrame) {
-    bytespool::StreamBuffer buffer(2, 10);
 
-    auto headerWrite = buffer.prepareWrite(2);
-    ASSERT_TRUE(headerWrite.has_value());
-    (*headerWrite)[0] = byte(0x00);
-    (*headerWrite)[1] = byte(0x06);
-    buffer.commit(2);
+TEST(Framer, WholeFrameAcceptsHeaderSizeAndMaximumSizeBoundaries) {
+    const std::array headerOnly{byte(0xAA), byte(0x00), byte(0x04), byte(0xBB)};
+    const auto minimum = WholeFrameFramer{}.frame(headerOnly);
+    ASSERT_TRUE(minimum.isComplete());
+    EXPECT_EQ(minimum.length(), 4U);
 
-    EXPECT_EQ(PayloadFramer{}.frame(buffer.readable()).myKind,
-              bytespool::FrameResult::Kind::NeedMore);
-
-    auto payloadWrite = buffer.prepareWrite(6);
-    ASSERT_TRUE(payloadWrite.has_value());
-    ASSERT_GE(payloadWrite->size(), 6U);
-    for (std::size_t index = 0; index < 6; ++index) {
-        (*payloadWrite)[index] = byte(static_cast<unsigned int>(index + 1));
-    }
-    buffer.commit(6);
-
-    const auto result = PayloadFramer{}.frame(buffer.readable());
-    EXPECT_EQ(result.myKind, bytespool::FrameResult::Kind::Complete);
-    EXPECT_EQ(result.myLength, 8U);
-    EXPECT_GE(buffer.capacity(), 8U);
-    EXPECT_LE(buffer.capacity(), 10U);
+    const std::array maximum{
+        byte(0xAA), byte(0x00), byte(0x08), byte(0xBB),
+        byte(0x01), byte(0x02), byte(0x03), byte(0x04)};
+    const auto maximumResult = WholeFrameFramer{}.frame(maximum);
+    ASSERT_TRUE(maximumResult.isComplete());
+    EXPECT_EQ(maximumResult.length(), 8U);
 }

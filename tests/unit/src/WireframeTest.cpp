@@ -23,10 +23,10 @@ static_assert(bytespool::severityOf(bytespool::ErrorCode::FrameTooLarge) ==
 }  // namespace
 
 TEST(Wireframe, FrameResultFactoriesPreserveTheirPayloads) {
-    EXPECT_EQ(bytespool::FrameResult::needMore().myKind,
+    EXPECT_EQ(bytespool::FrameResult::needMore().kind(),
               bytespool::FrameResult::Kind::NeedMore);
-    EXPECT_EQ(bytespool::FrameResult::complete(7).myLength, 7U);
-    EXPECT_EQ(bytespool::FrameResult::failure(bytespool::ErrorCode::FrameTooLarge).myError,
+    EXPECT_EQ(bytespool::FrameResult::complete(7).length(), 7U);
+    EXPECT_EQ(bytespool::FrameResult::failure(bytespool::ErrorCode::FrameTooLarge).error(),
               bytespool::ErrorCode::FrameTooLarge);
 }
 

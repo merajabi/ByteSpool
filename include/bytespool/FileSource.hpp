@@ -11,8 +11,9 @@
 
 namespace bytespool {
 
-// Sequential binary file source. File access failures are reported as values,
-// keeping the ByteSource contract non-throwing for read operations.
+// Sequential binary file source. read() never throws and reports I/O errors as values.
+// SourceError::mySystemError carries errno, which is best-effort: iostreams do not
+// reliably set it, so the value may be 0 or stale even on a real failure.
 class FileSource {
 public:
     [[nodiscard]] static std::expected<FileSource, SourceError>
@@ -23,7 +24,6 @@ public:
             return std::unexpected(
                 SourceError{SourceErrorCode::OpenFailed, errno});
         }
-
         return FileSource{std::move(stream)};
     }
 
@@ -32,61 +32,41 @@ public:
             return std::unexpected(
                 SourceError{SourceErrorCode::InvalidReadSize, 0});
         }
-
-        // badbit takes precedence over eofbit: a low-level I/O failure must
-        // never be mistaken for a clean end of file.
-        if (myStream.bad()) {
-            return std::unexpected(
-                SourceError{SourceErrorCode::ReadFailed, 0});
+        if (myStream.bad() || (myStream.fail() && !myStream.eof())) {
+            return readFailure();
         }
         if (myStream.eof()) {
             return std::size_t{0};
         }
-        if (myStream.fail()) {
-            return std::unexpected(
-                SourceError{SourceErrorCode::ReadFailed, 0});
-        }
 
-        const std::streamsize maxStreamSize =
-            std::numeric_limits<std::streamsize>::max();
+        const auto maximum = std::numeric_limits<std::streamsize>::max();
         const std::streamsize requestSize =
-            std::cmp_greater(aOutput.size(), maxStreamSize)
-                ? maxStreamSize
+            std::cmp_greater(aOutput.size(), maximum)
+                ? maximum
                 : static_cast<std::streamsize>(aOutput.size());
 
         errno = 0;
-        try {
-            myStream.read(reinterpret_cast<char*>(aOutput.data()), requestSize);
-        } catch (...) {
-            return std::unexpected(
-                SourceError{SourceErrorCode::ReadFailed, errno});
-        }
+        myStream.read(reinterpret_cast<char*>(aOutput.data()), requestSize);
+        const std::streamsize bytesRead = myStream.gcount();
 
         if (myStream.bad()) {
-            return std::unexpected(
-                SourceError{SourceErrorCode::ReadFailed, errno});
+            return readFailure();
         }
-
-        const std::streamsize bytesRead = myStream.gcount();
         if (bytesRead > 0) {
             return static_cast<std::size_t>(bytesRead);
         }
-
         if (myStream.eof()) {
             return std::size_t{0};
         }
-
-        if (myStream.fail()) {
-            return std::unexpected(
-                SourceError{SourceErrorCode::ReadFailed, errno});
-        }
-
-        return std::unexpected(
-            SourceError{SourceErrorCode::ReadFailed, errno});
+        return readFailure();
     }
 
 private:
     explicit FileSource(std::ifstream aStream) : myStream(std::move(aStream)) {}
+
+    [[nodiscard]] static ReadResult readFailure() noexcept {
+        return std::unexpected(SourceError{SourceErrorCode::ReadFailed, errno});
+    }
 
     std::ifstream myStream;
 };

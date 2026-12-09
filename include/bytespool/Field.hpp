@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <limits>
 #include <string_view>
+#include <type_traits>
 
 namespace bytespool {
 
@@ -33,14 +34,19 @@ concept FieldDescriptor = requires {
     { T::End } -> std::convertible_to<std::size_t>;
 };
 
+template <typename TField>
+concept UnsignedField =
+    FieldDescriptor<TField> && FixedWidthUnsigned<typename TField::ValueType>;
+
 template <FixedWidthInteger TValue, std::size_t TOffset, typename TByteOrder = BigEndian>
 struct Field {
-    static_assert(std::same_as<TByteOrder, BigEndian>,
-                  "only big-endian fields are supported in v0.1");
     static_assert(TOffset <= std::numeric_limits<std::size_t>::max() - sizeof(TValue),
                   "field end would overflow");
+    static_assert(std::same_as<TByteOrder, BigEndian>,
+                  "only BigEndian is implemented; add a LittleEndian trait before using it");
 
     using ValueType = TValue;
+    using ByteOrder = TByteOrder;
 
     static constexpr std::size_t Offset = TOffset;
     static constexpr std::size_t Size = sizeof(TValue);
@@ -62,13 +68,24 @@ struct CharField {
     static constexpr char Pad = TPad;
 };
 
+namespace detail {
+
+template <typename... TFields>
+struct AreUniqueFields : std::true_type {};
+
+template <typename TFirst, typename... TRest>
+struct AreUniqueFields<TFirst, TRest...>
+    : std::bool_constant<(!(std::same_as<TFirst, TRest> || ...)) && AreUniqueFields<TRest...>::value> {};
+
+}  // namespace detail
+
 // Describes the fields that a MessageView is allowed to access.
 template <FieldDescriptor... TFields>
 struct Layout {
     static_assert(sizeof...(TFields) > 0, "a Layout needs at least one field");
+    static_assert(detail::AreUniqueFields<TFields...>::value,
+                  "a Layout cannot contain duplicate fields");
 
-    // The initial zero also makes the expression well-formed for an empty pack,
-    // allowing the static assertion above to provide the useful diagnostic.
     static constexpr std::size_t MinSize = [] {
         std::size_t result = 0;
         ((result = std::max(result, TFields::End)), ...);

@@ -28,28 +28,27 @@ if [ ! -f "requirements.txt" ]; then
 fi
 
 if [ -d "${BUILDPATH}" ]; then
-    echo "Error: Build dir ${BUILDPATH} exists, Remove it first."
-    exit 1
+    echo "==> Cleaning up build dir ${BUILDPATH}..."
+    rm -rf "${BUILDPATH}"
 fi
 
 if [ -d "${VENVPATH}" ]; then
-    echo "Error: Python virtual env dir ${VENVPATH} exists, Remove it first."
-    exit 1
+    echo "==> Cleaning up python venv dir ${VENVPATH}..."
+    rm -rf "${VENVPATH}"
 fi
 
 echo "==> Creating Python virtual environment..."
-python3 -m venv --system-site-packages ${VENVPATH}
+python3 -m venv ${VENVPATH}
 
 echo "==> Activating Python virtual environment..."
 source ${VENVPATH}/bin/activate
 
 echo "==> Installing Python requirements..."
 python3 -m pip install --upgrade pip > /dev/null
-#python3 -m pip install -r requirements.txt > /dev/null
 python3 -m pip install "conan>=2.0,<3.0" > /dev/null
 
 echo "==> Running Conan install..."
-conan install . --output-folder="$BUILDPATH" --build=missing --profile:build "$PROFILEPATH" --profile:host "$PROFILEPATH"
+${VENVPATH}/bin/conan install . --output-folder="$BUILDPATH" --build=missing --profile:build "$PROFILEPATH" --profile:host "$PROFILEPATH"
 
 echo "==> Locating conanbuild.sh..."
 CONANBUILD_FILE=$(find "$BUILDPATH" -iname "conanbuild.sh" | head -n 1)
@@ -91,5 +90,8 @@ cmake --build "$BUILDPATH" --target all
 
 echo "==> Running tests..."
 ctest --test-dir "$BUILDPATH" --output-on-failure
+
+echo "==> Running Benchmark test..."
+ctest --test-dir "$BUILDPATH" -R bytespool_bench -V
 
 echo "==> Build and test pipeline completed successfully!"

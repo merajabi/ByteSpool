@@ -1,29 +1,55 @@
 #pragma once
 
 #include "Error.hpp"
-#include "Framer.hpp"
+#include "FramerPolicy.hpp"
 #include "Source.hpp"
 #include "StreamBuffer.hpp"
 #include "Types.hpp"
 
+#include <algorithm>
 #include <array>
 #include <concepts>
 #include <cstddef>
+#include <exception>
+#include <expected>
 #include <functional>
 #include <limits>
+#include <new>
+#include <optional>
 #include <stdexcept>
 #include <type_traits>
 #include <utility>
 
 namespace bytespool {
 
+enum class FrameAction { Continue, Stop };
+enum class ErrorAction { Continue, Stop };
+
+// A frame callback may report only errors that leave the frame boundary known.
+enum class FrameFailure { UnknownType, MessageTooShort, HandlerFailed };
+using FrameOutcome = std::expected<FrameAction, FrameFailure>;
+
+[[nodiscard]] constexpr ErrorCode toErrorCode(FrameFailure aFailure) noexcept {
+    switch (aFailure) {
+        case FrameFailure::UnknownType:
+            return ErrorCode::UnknownType;
+        case FrameFailure::MessageTooShort:
+            return ErrorCode::MessageTooShort;
+        case FrameFailure::HandlerFailed:
+            return ErrorCode::HandlerFailed;
+    }
+    return ErrorCode::HandlerFailed;
+}
+
 struct ReaderConfig {
     std::size_t myChunkSize{1U << 20U};
 };
 
 struct FrameInfo {
-    std::size_t myIndex;       // Zero-based frame index.
-    std::size_t myByteOffset;  // Offset of the frame in the complete input stream.
+    std::size_t myIndex{0};
+    std::size_t myByteOffset{0};
+
+    friend constexpr bool operator==(const FrameInfo&, const FrameInfo&) = default;
 };
 
 enum class RunStatus {
@@ -43,7 +69,95 @@ struct RunSummary {
     std::size_t myTrailingBytes{0};
     std::size_t myErrors{0};
     std::array<std::size_t, ErrorCodeCount> myErrorsByCode{};
+    std::optional<SourceError> mySourceError;
+    std::exception_ptr myCallbackException;
+    std::size_t myPeakBufferCapacity{0};
 };
+
+namespace detail {
+
+[[nodiscard]] constexpr RunStatus statusFor(ErrorCode aCode) noexcept {
+    switch (aCode) {
+        case ErrorCode::FrameTooLarge:
+        case ErrorCode::FrameTooShort:
+        case ErrorCode::InvalidFramerResult:
+            return RunStatus::StoppedByFramingError;
+        case ErrorCode::TruncatedFrame:
+            return RunStatus::CompletedWithTrailingBytes;
+        case ErrorCode::CallbackFailed:
+            return RunStatus::CallbackFailed;
+        case ErrorCode::SourceFailed:
+            return RunStatus::SourceFailed;
+        case ErrorCode::LimitExceeded:
+            return RunStatus::LimitExceeded;
+        case ErrorCode::UnknownType:
+        case ErrorCode::MessageTooShort:
+        case ErrorCode::HandlerFailed:
+            return RunStatus::StoppedByUser;
+    }
+    return RunStatus::StoppedByFramingError;
+}
+
+class RunRecorder {
+public:
+    void recordFrame(std::size_t aFrameLength) noexcept {
+        ++mySummary.myFrames;
+        mySummary.myBytesConsumed += aFrameLength;
+    }
+
+    void recordError(ErrorCode aCode) noexcept {
+        std::size_t index = static_cast<std::size_t>(aCode);
+        if (index >= mySummary.myErrorsByCode.size()) {
+            aCode = ErrorCode::InvalidFramerResult;
+            index = static_cast<std::size_t>(aCode);
+        }
+        ++mySummary.myErrors;
+        ++mySummary.myErrorsByCode[index];
+    }
+
+    void observeBufferCapacity(std::size_t aCapacity) noexcept {
+        mySummary.myPeakBufferCapacity =
+            std::max(mySummary.myPeakBufferCapacity, aCapacity);
+    }
+
+    void setSourceError(SourceError aError) noexcept {
+        mySummary.mySourceError = aError;
+    }
+
+    void setCallbackException(std::exception_ptr aException) noexcept {
+        mySummary.myCallbackException = std::move(aException);
+    }
+
+    void setStatus(RunStatus aStatus) noexcept { mySummary.myStatus = aStatus; }
+
+    [[nodiscard]] const RunSummary& summary() const noexcept { return mySummary; }
+
+    [[nodiscard]] RunSummary finish(std::size_t aTrailingBytes,
+                                    std::size_t aBufferCapacity) && noexcept {
+        mySummary.myTrailingBytes = aTrailingBytes;
+        observeBufferCapacity(aBufferCapacity);
+        return std::move(mySummary);
+    }
+
+private:
+    RunSummary mySummary{};
+};
+
+template <typename TCallback, typename... TArgs>
+    requires std::invocable<TCallback&, TArgs...>
+[[nodiscard]] auto invokeGuarded(TCallback& aCallback, TArgs&&... aArgs) noexcept
+    -> std::expected<
+        std::remove_cvref_t<std::invoke_result_t<TCallback&, TArgs...>>,
+        std::exception_ptr> {
+    using Result = std::remove_cvref_t<std::invoke_result_t<TCallback&, TArgs...>>;
+    try {
+        return Result{std::invoke(aCallback, std::forward<TArgs>(aArgs)...)};
+    } catch (...) {
+        return std::unexpected(std::current_exception());
+    }
+}
+
+}  // namespace detail
 
 // OnFrame: FrameOutcome(Bytes frame, const FrameInfo&)
 // OnError: ErrorAction(const ErrorContext&)
@@ -56,11 +170,10 @@ concept FrameCallback =
 template <typename TCallback>
 concept ErrorCallback =
     std::invocable<TCallback&, const ErrorContext&> &&
-    std::convertible_to<
-        std::invoke_result_t<TCallback&, const ErrorContext&>, ErrorAction>;
+    std::convertible_to<std::invoke_result_t<TCallback&, const ErrorContext&>, ErrorAction>;
 
-// Drives a source and framer. It owns the source and buffer; callbacks receive
-// non-owning frame views that are valid only until the callback returns.
+// Drives a source and framer. A reader is single-use. Frame views passed to
+// callbacks are valid only until the callback returns.
 template <ByteSource TSource, FramerPolicy TFramer>
 class StreamReader {
 public:
@@ -70,46 +183,44 @@ public:
           myConfig(aConfig),
           myBuffer(aConfig.myChunkSize, requiredCapacity(aConfig.myChunkSize)) {}
 
-    // Returns a summary for processing failures. If OnError itself throws,
-    // that exception propagates and no summary is returned.
     template <FrameCallback TOnFrame, ErrorCallback TOnError>
     [[nodiscard]] RunSummary run(TOnFrame&& aOnFrame, TOnError&& aOnError) {
-        RunState state{};
+        if (myHasRun) {
+            throw std::logic_error("StreamReader::run may be called only once");
+        }
+        myHasRun = true;
+
+        detail::RunRecorder recorder;
+        recorder.observeBufferCapacity(myBuffer.capacity());
 
         while (true) {
-            if (processBufferedFrames(state, aOnFrame, aOnError)) {
-                return state.mySummary;
+            if (processBufferedFrames(recorder, aOnFrame, aOnError) == ProcessStatus::Stop) {
+                return finish(recorder);
             }
 
-            switch (readNextChunk()) {
+            switch (readNextChunk(recorder)) {
                 case ReadStatus::DataAvailable:
-                    continue;
+                    break;
                 case ReadStatus::EndOfInput:
-                    finishAtEndOfInput(state, aOnError);
-                    return state.mySummary;
+                    finishAtEndOfInput(recorder, aOnError);
+                    return finish(recorder);
                 case ReadStatus::SourceFailed:
-                    stopWithError(state, ErrorCode::SourceFailed,
-                                  RunStatus::SourceFailed, aOnError);
-                    return state.mySummary;
+                    stopWithError(recorder, ErrorCode::SourceFailed,
+                                  recorderContextOffset(recorder),
+                                  recorderFrameIndex(recorder), aOnError);
+                    return finish(recorder);
                 case ReadStatus::LimitExceeded:
-                    stopWithError(state, ErrorCode::LimitExceeded,
-                                  RunStatus::LimitExceeded, aOnError);
-                    return state.mySummary;
+                    stopWithError(recorder, ErrorCode::LimitExceeded,
+                                  recorderContextOffset(recorder),
+                                  recorderFrameIndex(recorder), aOnError);
+                    return finish(recorder);
             }
         }
     }
 
 private:
-    struct RunState {
-        RunSummary mySummary{};
-    };
-
-    enum class ReadStatus {
-        DataAvailable,
-        EndOfInput,
-        SourceFailed,
-        LimitExceeded
-    };
+    enum class ReadStatus { DataAvailable, EndOfInput, SourceFailed, LimitExceeded };
+    enum class ProcessStatus { NeedMoreData, Stop };
 
     [[nodiscard]] static std::size_t requiredCapacity(std::size_t aChunkSize) {
         constexpr std::size_t maxFrameSize = TFramer::MaxFrameSize;
@@ -121,231 +232,161 @@ private:
     }
 
     template <FrameCallback TOnFrame, ErrorCallback TOnError>
-    [[nodiscard]] bool processBufferedFrames(
-        RunState& aState, TOnFrame& aOnFrame, TOnError& aOnError) {
+    [[nodiscard]] ProcessStatus processBufferedFrames(
+        detail::RunRecorder& aRecorder, TOnFrame& aOnFrame, TOnError& aOnError) {
         while (true) {
             const Bytes available = myBuffer.readable();
             const FrameResult result = myFramer.frame(available);
 
-            if (result.myKind == FrameResult::Kind::NeedMore) {
-                return false;
+            if (result.isNeedMore()) {
+                return ProcessStatus::NeedMoreData;
+            }
+            if (result.isError()) {
+                stopWithError(aRecorder, result.error(),
+                              recorderContextOffset(aRecorder),
+                              recorderFrameIndex(aRecorder), aOnError);
+                return ProcessStatus::Stop;
             }
 
-            if (result.myKind == FrameResult::Kind::Error) {
-                stopWithError(aState, result.myError,
-                              RunStatus::StoppedByFramingError, aOnError);
-                return true;
+            const std::size_t frameLength = result.length();
+            // Note: frameLength == 0 check is kept as a defense, though FrameResult::complete(0)
+            // is now prohibited by construction.
+            if (frameLength == 0 || frameLength > TFramer::MaxFrameSize ||
+                frameLength > available.size()) {
+                stopWithError(aRecorder, ErrorCode::InvalidFramerResult,
+                              recorderContextOffset(aRecorder),
+                              recorderFrameIndex(aRecorder), aOnError);
+                return ProcessStatus::Stop;
             }
 
-            if (!isValidCompleteFrame(result, available.size())) {
-                stopWithError(aState, ErrorCode::FrameTooShort,
-                              RunStatus::StoppedByFramingError, aOnError);
-                return true;
+            const FrameInfo frameInfo{
+                recorderFrameIndex(aRecorder), recorderContextOffset(aRecorder)};
+            const Bytes frame = available.first(frameLength);
+            auto invocation = detail::invokeGuarded(aOnFrame, frame, frameInfo);
+
+            // The callback no longer holds a valid view after it returns.
+            myBuffer.consume(frameLength);
+            aRecorder.recordFrame(frameLength);
+
+            if (!invocation) {
+                aRecorder.setCallbackException(invocation.error());
+                stopWithError(aRecorder, ErrorCode::CallbackFailed,
+                              frameInfo.myByteOffset, frameInfo.myIndex, aOnError);
+                return ProcessStatus::Stop;
             }
 
-            if (!canAccountForFrame(aState, result.myLength)) {
-                stopWithError(aState, ErrorCode::LimitExceeded,
-                              RunStatus::LimitExceeded, aOnError);
-                return true;
+            const FrameOutcome outcome = std::move(*invocation);
+            if (!handleFrameOutcome(aRecorder, outcome, frameInfo, aOnError)) {
+                return ProcessStatus::Stop;
             }
-
-            const std::size_t frameOffset = aState.mySummary.myBytesConsumed;
-            const std::size_t frameIndex = aState.mySummary.myFrames;
-            const Bytes frame = available.first(result.myLength);
-            const FrameInfo frameInfo{frameIndex, frameOffset};
-
-            const CallbackResult callbackResult =
-                invokeFrameCallback(aOnFrame, frame, frameInfo);
-
-            // The callback has returned, so its view may now be invalidated.
-            myBuffer.consume(result.myLength);
-            ++aState.mySummary.myFrames;
-            aState.mySummary.myBytesConsumed += result.myLength;
-
-            if (callbackResult.myThrew) {
-                stopWithError(aState, ErrorCode::CallbackFailed,
-                              RunStatus::CallbackFailed, frameOffset, frameIndex,
-                              aOnError);
-                return true;
-            }
-
-            if (!handleFrameOutcome(aState, callbackResult.myOutcome,
-                                    frameOffset, frameIndex, aOnError)) {
-                return true;
-            }
-        }
-    }
-
-    [[nodiscard]] static bool isValidCompleteFrame(
-        const FrameResult& aResult, std::size_t aAvailableSize) noexcept {
-        return aResult.myKind == FrameResult::Kind::Complete &&
-               aResult.myLength > 0 &&
-               aResult.myLength <= TFramer::MaxFrameSize &&
-               aResult.myLength <= aAvailableSize;
-    }
-
-    [[nodiscard]] static bool canAccountForFrame(
-        const RunState& aState, std::size_t aFrameLength) noexcept {
-        return aState.mySummary.myFrames < std::numeric_limits<std::size_t>::max() &&
-               aFrameLength <= std::numeric_limits<std::size_t>::max() -
-                                   aState.mySummary.myBytesConsumed;
-    }
-
-    struct CallbackResult {
-        FrameOutcome myOutcome{FrameAction::Continue};
-        bool myThrew{false};
-    };
-
-    template <FrameCallback TOnFrame>
-    [[nodiscard]] static CallbackResult invokeFrameCallback(
-        TOnFrame& aOnFrame, Bytes aFrame, const FrameInfo& aFrameInfo) {
-        try {
-            return {FrameOutcome{std::invoke(aOnFrame, aFrame, aFrameInfo)}, false};
-        } catch (...) {
-            return {std::unexpected(ErrorCode::CallbackFailed), true};
         }
     }
 
     template <ErrorCallback TOnError>
     [[nodiscard]] bool handleFrameOutcome(
-        RunState& aState, const FrameOutcome& aOutcome,
-        std::size_t aFrameOffset, std::size_t aFrameIndex,
-        TOnError& aOnError) {
-        if (!aOutcome.has_value()) {
-            const ErrorCode error = aOutcome.error();
-            const Severity severity = severityOf(error);
+        detail::RunRecorder& aRecorder, const FrameOutcome& aOutcome,
+        const FrameInfo& aFrameInfo, TOnError& aOnError) {
+        if (!aOutcome) {
+            const ErrorCode error = toErrorCode(aOutcome.error());
             const ErrorAction action = notifyError(
-                aState, error, severity, aFrameOffset, aFrameIndex, aOnError);
-
-            if (severity == Severity::Fatal) {
-                aState.mySummary.myStatus = fatalStatusFor(error);
-                return false;
-            }
+                aRecorder, error, aFrameInfo.myByteOffset, aFrameInfo.myIndex, aOnError);
             if (action == ErrorAction::Stop) {
-                aState.mySummary.myStatus = RunStatus::StoppedByUser;
+                aRecorder.setStatus(RunStatus::StoppedByUser);
                 return false;
             }
             return true;
         }
 
-        if (aOutcome.value() == FrameAction::Stop) {
-            aState.mySummary.myStatus = RunStatus::StoppedByUser;
+        if (*aOutcome == FrameAction::Stop) {
+            aRecorder.setStatus(RunStatus::StoppedByUser);
             return false;
         }
-
         return true;
     }
 
-    [[nodiscard]] ReadStatus readNextChunk() {
-        // No callback is active here, so compaction may safely move the data.
-        myBuffer.compact();
+    [[nodiscard]] ReadStatus readNextChunk(detail::RunRecorder& aRecorder) {
+        std::expected<MutableBytes, ErrorCode> reservation =
+            std::unexpected(ErrorCode::LimitExceeded);
+        try {
+            reservation = myBuffer.prepareWrite(myConfig.myChunkSize);
+        } catch (const std::bad_alloc&) {
+            return ReadStatus::LimitExceeded;
+        }
 
-        auto reservation = myBuffer.prepareWrite(myConfig.myChunkSize);
-        if (!reservation.has_value()) {
+        if (!reservation) {
             return ReadStatus::LimitExceeded;
         }
 
         const MutableBytes readTarget = reservation->first(myConfig.myChunkSize);
-        const ReadResult readResult = readFromSource(readTarget);
-        if (!readResult.has_value()) {
-            myBuffer.commit(0);
+        const ReadResult readResult = mySource.read(readTarget);
+        if (!readResult) {
+            myBuffer.cancelWrite();
+            aRecorder.setSourceError(readResult.error());
             return ReadStatus::SourceFailed;
         }
 
-        const std::size_t bytesRead = readResult.value();
+        const std::size_t bytesRead = *readResult;
         if (bytesRead > readTarget.size()) {
-            myBuffer.commit(0);
+            myBuffer.cancelWrite();
+            aRecorder.setSourceError(
+                SourceError{SourceErrorCode::InvalidReadSize, 0});
             return ReadStatus::SourceFailed;
         }
 
         myBuffer.commit(bytesRead);
-        return bytesRead == 0 ? ReadStatus::EndOfInput
-                              : ReadStatus::DataAvailable;
-    }
-
-    [[nodiscard]] ReadResult readFromSource(MutableBytes aOutput) {
-        try {
-            return mySource.read(aOutput);
-        } catch (...) {
-            // ByteSource::read must not throw. Contain a non-conforming source.
-            return std::unexpected(
-                SourceError{SourceErrorCode::ReadFailed, 0});
-        }
+        aRecorder.observeBufferCapacity(myBuffer.capacity());
+        return bytesRead == 0 ? ReadStatus::EndOfInput : ReadStatus::DataAvailable;
     }
 
     template <ErrorCallback TOnError>
-    void finishAtEndOfInput(RunState& aState, TOnError& aOnError) {
-        const std::size_t trailingBytes = myBuffer.size();
-        if (trailingBytes == 0) {
-            aState.mySummary.myStatus = RunStatus::CompletedEof;
+    void finishAtEndOfInput(detail::RunRecorder& aRecorder, TOnError& aOnError) {
+        if (myBuffer.size() == 0) {
+            aRecorder.setStatus(RunStatus::CompletedEof);
             return;
         }
 
-        aState.mySummary.myTrailingBytes = trailingBytes;
-        static_cast<void>(notifyError(
-            aState, ErrorCode::TruncatedFrame, Severity::Fatal,
-            aState.mySummary.myBytesConsumed, aState.mySummary.myFrames, aOnError));
-        aState.mySummary.myStatus = RunStatus::CompletedWithTrailingBytes;
+        stopWithError(aRecorder, ErrorCode::TruncatedFrame,
+                      recorderContextOffset(aRecorder),
+                      recorderFrameIndex(aRecorder), aOnError);
     }
 
     template <ErrorCallback TOnError>
-    void stopWithError(RunState& aState, ErrorCode aCode, RunStatus aStatus,
-                       TOnError& aOnError) {
-        stopWithError(aState, aCode, aStatus,
-                      aState.mySummary.myBytesConsumed,
-                      aState.mySummary.myFrames, aOnError);
-    }
-
-    template <ErrorCallback TOnError>
-    void stopWithError(RunState& aState, ErrorCode aCode, RunStatus aStatus,
+    void stopWithError(detail::RunRecorder& aRecorder, ErrorCode aCode,
                        std::size_t aByteOffset, std::size_t aFrameIndex,
                        TOnError& aOnError) {
         static_cast<void>(notifyError(
-            aState, aCode, Severity::Fatal, aByteOffset, aFrameIndex, aOnError));
-        aState.mySummary.myStatus = aStatus;
+            aRecorder, aCode, aByteOffset, aFrameIndex, aOnError));
+        aRecorder.setStatus(detail::statusFor(aCode));
     }
 
     template <ErrorCallback TOnError>
-    [[nodiscard]] static ErrorAction notifyError(
-        RunState& aState, ErrorCode aCode, Severity aSeverity,
+    [[nodiscard]] ErrorAction notifyError(
+        detail::RunRecorder& aRecorder, ErrorCode aCode,
         std::size_t aByteOffset, std::size_t aFrameIndex,
         TOnError& aOnError) {
-        const std::size_t errorIndex = static_cast<std::size_t>(aCode);
-        if (errorIndex < aState.mySummary.myErrorsByCode.size()) {
-            ++aState.mySummary.myErrorsByCode[errorIndex];
-        }
-        ++aState.mySummary.myErrors;
-
-        const ErrorContext context{aCode, aSeverity, aByteOffset, aFrameIndex};
-        return std::invoke(aOnError, context);
+        aRecorder.recordError(aCode);
+        return std::invoke(aOnError, ErrorContext{aCode, aByteOffset, aFrameIndex});
     }
 
-    [[nodiscard]] static RunStatus fatalStatusFor(ErrorCode aCode) noexcept {
-        switch (aCode) {
-            case ErrorCode::FrameTooLarge:
-            case ErrorCode::FrameTooShort:
-                return RunStatus::StoppedByFramingError;
-            case ErrorCode::TruncatedFrame:
-                return RunStatus::CompletedWithTrailingBytes;
-            case ErrorCode::CallbackFailed:
-                return RunStatus::CallbackFailed;
-            case ErrorCode::SourceFailed:
-                return RunStatus::SourceFailed;
-            case ErrorCode::LimitExceeded:
-                return RunStatus::LimitExceeded;
-            case ErrorCode::UnknownType:
-            case ErrorCode::MessageTooShort:
-            case ErrorCode::HandlerFailed:
-                // These are recoverable by contract; this fallback is defensive.
-                return RunStatus::StoppedByFramingError;
-        }
-        return RunStatus::StoppedByFramingError;
+    [[nodiscard]] static std::size_t recorderContextOffset(
+        const detail::RunRecorder& aRecorder) noexcept {
+        return aRecorder.summary().myBytesConsumed;
+    }
+
+    [[nodiscard]] static std::size_t recorderFrameIndex(
+        const detail::RunRecorder& aRecorder) noexcept {
+        return aRecorder.summary().myFrames;
+    }
+
+    [[nodiscard]] RunSummary finish(detail::RunRecorder& aRecorder) const noexcept {
+        return std::move(aRecorder).finish(myBuffer.size(), myBuffer.capacity());
     }
 
     TSource mySource;
     TFramer myFramer;
     ReaderConfig myConfig;
     StreamBuffer myBuffer;
+    bool myHasRun{false};
 };
 
 }  // namespace bytespool
