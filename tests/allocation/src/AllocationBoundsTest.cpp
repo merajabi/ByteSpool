@@ -8,7 +8,7 @@
 #include <bytespool/StreamBuffer.hpp>
 #include <bytespool/StreamReader.hpp>
 
-#include "ArrayAllocationCounter.hpp"
+#include "suite/AllocationCounter.hpp"
 
 #include <array>
 #include <cstddef>

@@ -13,6 +13,8 @@ target_include_directories(bytespool_lib INTERFACE include)
 target_compile_features(bytespool_lib INTERFACE cxx_std_23)
 add_library(bytespool::bytespool ALIAS bytespool_lib)
 
+add_subdirectory(examples)
+
 enable_testing()
 add_subdirectory(tests)
 
