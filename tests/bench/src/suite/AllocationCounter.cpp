@@ -19,7 +19,7 @@
  * here first.
  */
 
-#include "ArrayAllocationCounter.hpp"
+#include "suite/AllocationCounter.hpp"
 
 #include <cstdlib>
 #include <new>
