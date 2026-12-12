@@ -16,6 +16,17 @@
  *   bytespool_bench --benchmark_filter='Reader/NoOp.*mixed.*'
  *   bytespool_bench --bytespool_no_save              # console only
  *
+ *
+ * @note Set the CPU governor to \c performance before benchmarking to reduce
+ *       measurement noise. Restore it to \c powersave afterward.
+ *
+ * @code
+ * cpupower frequency-info
+ * sudo cpupower frequency-set -g performance
+ * sudo cpupower frequency-set -g powersave
+ * @endcode
+ *
+ * 
  * @return 0 on success, 2 for unrecognised arguments.
  */
 #include "cases/Cases.hpp"

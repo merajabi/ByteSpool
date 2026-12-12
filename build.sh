@@ -91,7 +91,26 @@ cmake --build "$BUILDPATH" --target all
 echo "==> Running tests..."
 ctest --test-dir "$BUILDPATH" --output-on-failure
 
-echo "==> Running Benchmark test..."
-ctest --test-dir "$BUILDPATH" -R bytespool_bench -V
+cat <<EOF
+
+Running the benchmark test:
+  ctest --test-dir $BUILDPATH -R bytespool_bench -V
+or:
+  $BUILDPATH/tests/bench/bytespool_bench --bytespool_label=<LABEL>
+
+Compare results:
+  tests/bench/tools/bench_tool.py compare <baseline.json> <candidate.json>
+
+@note Set the CPU governor to performance before benchmarking to reduce
+measurement noise. Restore it to powersave afterward.
+
+Check available governors:
+  cpupower frequency-info
+
+Set and restore the governor:
+  sudo cpupower frequency-set -g performance
+  sudo cpupower frequency-set -g powersave
+
+EOF
 
 echo "==> Build and test pipeline completed successfully!"
