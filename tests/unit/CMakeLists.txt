@@ -1,7 +1,4 @@
-cmake_minimum_required(VERSION 3.23)
 project(bytespool_tests CXX)
-
-include(GoogleTest)
 
 add_executable(bytespool_unit_tests
     src/FieldTest.cpp   
@@ -26,6 +23,7 @@ target_link_libraries(bytespool_unit_tests
 
 target_compile_features(bytespool_unit_tests PRIVATE cxx_std_23)
 
+include(GoogleTest)
 #gtest_discover_tests(bytespool_unit_tests)
 gtest_discover_tests(bytespool_unit_tests
     PROPERTIES ENVIRONMENT "GTEST_COLOR=yes"
