@@ -14,6 +14,7 @@ add_executable(bytespool_unit_tests
     src/RefactorSmoke.cpp    
     src/SourceTest.cpp  
     src/StreamReaderTest.cpp
+    src/DispatcherTest.cpp
 )
 
 target_link_libraries(bytespool_unit_tests
