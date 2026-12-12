@@ -1,7 +1,4 @@
-# find_package(benchmark CONFIG REQUIRED)
-# We handle benchmark via root CMakeLists FetchContent
 
-# if(NOT CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo)$" OR BYTESPOOL_SANITIZE)
 # Guard against sanitizer or Debug benchmarks
 if(CMAKE_BUILD_TYPE MATCHES "Debug" OR CMAKE_CXX_FLAGS MATCHES "sanitize")
     message(STATUS "Benchmarks disabled for Debug or Sanitized build.")
@@ -46,12 +43,13 @@ else()
 
     target_compile_features(bytespool_bench PRIVATE cxx_std_23)
 
-	# Keep your existing BYTESPOOL_COMPILER / BYTESPOOL_CXX_FLAGS definitions as they are.
-	target_compile_definitions(bytespool_bench 
+	target_compile_definitions(bytespool_bench
 		PRIVATE
-			BYTESPOOL_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
-			BYTESPOOL_COMMIT="${BYTESPOOL_GIT_COMMIT}"
-			BYTESPOOL_GIT_DIRTY="${BYTESPOOL_GIT_DIRTY}"
+		    BYTESPOOL_COMPILER="${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}"
+		    BYTESPOOL_CXX_FLAGS="${CMAKE_CXX_FLAGS}"
+		    BYTESPOOL_BUILD_TYPE="${CMAKE_BUILD_TYPE}"
+		    BYTESPOOL_COMMIT="${BYTESPOOL_GIT_COMMIT}"
+		    BYTESPOOL_GIT_DIRTY="${BYTESPOOL_GIT_DIRTY}"
 	)
 
     include(GoogleTest)
