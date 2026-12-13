@@ -1,3 +1,8 @@
+/**
+ * @file OuchStatsTest.cpp
+ * @brief Unit tests for OUCH statistics collection and reporting.
+ */
+
 #include "MessageStats.hpp"
 #include "OuchLayouts.hpp"
 #include "OuchPacketHandler.hpp"
@@ -19,10 +24,19 @@
 
 namespace {
 
+/**
+ * @brief Helper to cast unsigned integer to std::byte.
+ */
 std::byte byte(unsigned int aValue) {
     return static_cast<std::byte>(aValue);
 }
 
+/**
+ * @brief Constructs a minimal OUCH message buffer.
+ * @param aType OUCH message type code.
+ * @param aSize Total size of the message.
+ * @return Constructed message buffer.
+ */
 std::vector<std::byte> makeMessage(char aType, std::size_t aSize = 4) {
     std::vector<std::byte> message(aSize, byte(0));
     const std::size_t payloadSize = aSize - 2;
@@ -35,6 +49,12 @@ std::vector<std::byte> makeMessage(char aType, std::size_t aSize = 4) {
     return message;
 }
 
+/**
+ * @brief Constructs a packet buffer containing a payload.
+ * @param aStreamId Stream ID.
+ * @param aPayload Vector of bytes for the payload.
+ * @return Constructed packet buffer.
+ */
 std::vector<std::byte> makePacket(std::uint16_t aStreamId,
                                   const std::vector<std::byte>& aPayload) {
     std::vector<std::byte> packet(ouch::PacketHeaderSize + aPayload.size(), byte(0));
@@ -49,7 +69,14 @@ std::vector<std::byte> makePacket(std::uint16_t aStreamId,
     return packet;
 }
 
-
+/**
+ * @test
+ * @scenario Tracks OUCH message types and shares per stream.
+ * @arrange Initialize stats; record multiple message types and execution shares for specific streams.
+ * @act Validate stats state.
+ * @assert Counts per type and total shares per stream match input; no overflow reported.
+ * @why Validates core statistics tracking functionality across different streams.
+ */
 TEST(OuchMessageStats, TracksCountsAndSharesPerStream) {
     ouch::MessageStats stats;
     stats.recordMessage(8, 'A');
@@ -66,6 +93,14 @@ TEST(OuchMessageStats, TracksCountsAndSharesPerStream) {
     EXPECT_FALSE(stats.hasOverflowed());
 }
 
+/**
+ * @test
+ * @scenario Statistics counter overflow handling.
+ * @arrange Record max shares; add increment.
+ * @act Validate stats state.
+ * @assert Value remains at limit (saturation); overflow flag set to true.
+ * @why Ensures statistics do not wrap around during high-frequency execution data.
+ */
 TEST(OuchMessageStats, SaturatesExecutedShareTotalInsteadOfWrapping) {
     ouch::MessageStats stats;
     stats.addExecutedShares(3, std::numeric_limits<std::uint64_t>::max());
@@ -76,6 +111,14 @@ TEST(OuchMessageStats, SaturatesExecutedShareTotalInsteadOfWrapping) {
     EXPECT_TRUE(stats.hasOverflowed());
 }
 
+/**
+ * @test
+ * @scenario Report generation order and content.
+ * @arrange Record messages for multiple streams.
+ * @act Print report using reporter.
+ * @assert Output shows streams in ordered sequence; specific statistics columns appear correctly formatted.
+ * @why Verifies reporter output formatting and stream-based ordering logic.
+ */
 TEST(OuchStatsReporter, PrintsStreamsInOrderAndColumnsInConfiguredOrder) {
     ouch::MessageStats stats;
     stats.recordMessage(9, 'A');
@@ -93,6 +136,14 @@ TEST(OuchStatsReporter, PrintsStreamsInOrderAndColumnsInConfiguredOrder) {
     EXPECT_NE(report.find("9\t1\t0\t0\t0\t0\t15"), std::string::npos);
 }
 
+/**
+ * @test
+ * @scenario Registering handlers for all messages.
+ * @arrange Initialize dispatcher and stats; register all stats handlers.
+ * @act Dispatch an Executed message.
+ * @assert Stats update reflects correctly for the message type and associated shares.
+ * @why Validates integration of automated message-type-to-statistics-handler registration.
+ */
 TEST(OuchStatsHandlers, RegistersAllDeclaredMessageTypes) {
     ouch::MessageStats stats;
     ouch::MessageDispatcher dispatcher;
@@ -111,6 +162,14 @@ TEST(OuchStatsHandlers, RegistersAllDeclaredMessageTypes) {
     EXPECT_EQ(stats.streams().at(42).myExecutedShares, 23U);
 }
 
+/**
+ * @test
+ * @scenario Packet splitting and stream context pass-through.
+ * @arrange Configure splitter and handler; register test callback.
+ * @act Process full packet.
+ * @assert Stream ID preserved in message context; packet processed without errors.
+ * @why Validates packet handler's ability to maintain stream identity during dispatch.
+ */
 TEST(OuchPacketHandler, SplitsPacketPayloadAndPassesStreamContext) {
     ouch::PacketSplitter splitter(ouch::DefaultSplitterLimits);
     ouch::MessageDispatcher dispatcher;
@@ -135,6 +194,14 @@ TEST(OuchPacketHandler, SplitsPacketPayloadAndPassesStreamContext) {
     EXPECT_EQ(errors[static_cast<std::size_t>(bytespool::ErrorCode::UnknownType)], 0U);
 }
 
+/**
+ * @test
+ * @scenario Message reassembly over packet boundaries.
+ * @arrange Split a message into two parts; send two packets.
+ * @act Process both packets through handler.
+ * @assert Message triggered only after second packet received; splitter buffer empty.
+ * @why Validates stateful reassembly across multiple frames in OUCH protocol.
+ */
 TEST(OuchPacketHandler, ReassemblesMessageAcrossPacketFrames) {
     ouch::PacketSplitter splitter(ouch::DefaultSplitterLimits);
     ouch::MessageDispatcher dispatcher;
@@ -157,6 +224,14 @@ TEST(OuchPacketHandler, ReassemblesMessageAcrossPacketFrames) {
     EXPECT_EQ(splitter.bufferedBytes(), 0U);
 }
 
+/**
+ * @test
+ * @scenario Handling unknown message types.
+ * @arrange Initialize handler; dispatch packet with undefined message type.
+ * @act Process packet.
+ * @assert Error count for UnknownType incremented.
+ * @why Validates robust error reporting when encountering malformed OUCH data.
+ */
 TEST(OuchPacketHandler, CountsUnknownMessageTypeAsRecoverableError) {
     ouch::PacketSplitter splitter(ouch::DefaultSplitterLimits);
     ouch::MessageDispatcher dispatcher;
@@ -170,7 +245,14 @@ TEST(OuchPacketHandler, CountsUnknownMessageTypeAsRecoverableError) {
     EXPECT_EQ(errors[static_cast<std::size_t>(bytespool::ErrorCode::UnknownType)], 1U);
 }
 
-
+/**
+ * @test
+ * @scenario Handling frame too large errors.
+ * @arrange Initialize handler; dispatch packet exceeding internal size limits.
+ * @act Process packet.
+ * @assert FrameTooLarge error reported.
+ * @why Verifies protocol boundary protections.
+ */
 TEST(OuchPacketHandler, PreservesMalformedInnerFrameErrorCode) {
     ouch::PacketSplitter splitter(ouch::DefaultSplitterLimits);
     ouch::MessageDispatcher dispatcher;
@@ -185,6 +267,14 @@ TEST(OuchPacketHandler, PreservesMalformedInnerFrameErrorCode) {
     EXPECT_EQ(errors[static_cast<std::size_t>(bytespool::ErrorCode::FrameTooLarge)], 1U);
 }
 
+/**
+ * @test
+ * @scenario Short packet header handling.
+ * @arrange Send packet smaller than minimum header size.
+ * @act Process packet.
+ * @assert MessageTooShort error returned.
+ * @why Validates input length sanitization before header processing.
+ */
 TEST(OuchPacketHandler, ReturnsRecoverableFailureForShortPacketHeader) {
     ouch::PacketSplitter splitter(ouch::DefaultSplitterLimits);
     ouch::MessageDispatcher dispatcher;

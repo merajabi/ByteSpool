@@ -25,11 +25,15 @@ root `CMakeLists.txt` declares an `INTERFACE` target `bytespool_lib` (aliased
    `BigEndian` byte-order trait.
 3. **`FieldCodec.hpp`, `MessageView.hpp`** — typed, non-owning decoding over a validated
    layout; `MessageView::get<Field>()` is constrained by `FieldOf<TField, TLayout>`.
-4. **`FramerPolicy.hpp`, `LengthPrefixedFramer.hpp`** — frame-boundary detection behind the
+4. **`Dispatcher.hpp`** — codec/dispatch layer above `FieldCodec`/`MessageView`: routes by a
+   one-byte type field via a fixed 256-slot handler table; `on()` registration closes on the
+   first `dispatch()`; handler exceptions map to `ErrorCode::HandlerFailed`; the dispatch
+   context is caller-supplied and not owned.
+5. **`FramerPolicy.hpp`, `LengthPrefixedFramer.hpp`** — frame-boundary detection behind the
    `FramerPolicy` concept, with `LengthMeaning::PayloadOnly` vs. `WholeFrame`.
-5. **`Source.hpp`, `SpanSource.hpp`, `FileSource.hpp`** — byte input behind the `ByteSource`
+6. **`Source.hpp`, `SpanSource.hpp`, `FileSource.hpp`** — byte input behind the `ByteSource`
    concept; errors returned as `std::expected<size_t, SourceError>`, never thrown.
-6. **`StreamBuffer.hpp`, `StreamReader.hpp`** — the single write-reservation buffer and the
+7. **`StreamBuffer.hpp`, `StreamReader.hpp`** — the single write-reservation buffer and the
    end-to-end pipeline.
 
 Component responsibilities:
@@ -60,6 +64,26 @@ Component responsibilities:
   creates a `.venv`, installs Conan, runs `conan install` against the matching profile,
   sources `conanbuild.sh`, configures and builds into `.build/<type>`, then runs `ctest`
   (default suite) and `ctest -R bytespool_bench -V`.
+
+### Examples/ouch
+
+An implementation of the NASDAQ OUCH protocol using the Bytespool core.
+Source: `examples/ouch/src/`, Tests: `examples/ouch/tests/src/`.
+
+#### Components
+- **Layouts (`OuchLayouts.hpp`)**: Protocol message definitions.
+- **Splitter (`OuchSplitter.hpp`)**: Frame boundary extraction.
+- **Packet Handler (`OuchPacketHandler.hpp`)**: Logic for routing split packets.
+- **Stats Pipeline (`MessageStats.hpp`, `StatsHandlers.hpp`, `StatsReporter.hpp`)**: Throughput and error telemetry.
+
+#### Entry Flow
+`Packet` → `PacketHandler` → `MessageSplitter` → `Dispatcher` → `StatsHandlers` → `StatsReporter`.
+
+#### Details
+- **Dependency**: Uses `bytespool::Dispatcher` and core `bytespool` types.
+- **Tests**: Maps directly to components: `OuchSplitterTest.cpp` covers frame logic; `OuchStatsTest.cpp` covers metric aggregation; `OuchSmoke.cpp` performs full-stack verification.
+- **Caveats**: OUCH wire-format messages are fixed-length or length-prefixed; relies on `bytespool::LengthPrefixedFramer`.
+- See [examples/ouch/README.md](examples/ouch/README.md) for build instructions and protocol details.
 
 ### Test suites and how they map to the code
 
