@@ -1,3 +1,8 @@
+/**
+ * @file OuchSmoke.cpp
+ * @brief Smoke tests for OUCH message processing, framing, and statistics.
+ */
+
 #include "MessageStats.hpp"
 #include "OuchLayouts.hpp"
 #include "OuchPacketHandler.hpp"
@@ -14,7 +19,17 @@
 #include <vector>
 
 namespace {
+/**
+ * @brief Helper to cast unsigned integer to std::byte.
+ */
 std::byte b(unsigned int value) { return static_cast<std::byte>(value); }
+
+/**
+ * @brief Constructs a minimal OUCH message buffer.
+ * @param code OUCH message type code.
+ * @param body Size of additional payload.
+ * @return Constructed message buffer.
+ */
 std::vector<std::byte> msg(char code, std::size_t body = 0) {
     const std::size_t payload = 2 + body;
     std::vector<std::byte> out(payload + 2, b(0));
@@ -24,6 +39,13 @@ std::vector<std::byte> msg(char code, std::size_t body = 0) {
     out[3] = b(static_cast<unsigned char>(code));
     return out;
 }
+
+/**
+ * @brief Constructs a packet buffer containing a payload.
+ * @param stream Stream ID.
+ * @param payload Vector of bytes for the payload.
+ * @return Constructed packet buffer.
+ */
 std::vector<std::byte> packet(std::uint16_t stream, const std::vector<std::byte>& payload) {
     std::vector<std::byte> out(6 + payload.size(), b(0));
     out[0] = b(stream >> 8U); out[1] = b(stream & 0xFFU);
@@ -37,6 +59,15 @@ std::vector<std::byte> packet(std::uint16_t stream, const std::vector<std::byte>
 
 int main() {
     using Splitter = ouch::MessageSplitter<ouch::MessageFramer>;
+    
+    /**
+     * @test
+     * @scenario Multiple messages in one payload.
+     * @arrange Two messages prepared in one payload buffer.
+     * @act Feed payload to splitter.
+     * @assert Two distinct messages handled; splitter buffer empty.
+     * @why Verifies splitter correctly identifies and separates consecutive messages.
+     */
     {
         Splitter splitter(ouch::DefaultSplitterLimits);
         auto first = msg('A');
@@ -48,6 +79,15 @@ int main() {
                       [](ouch::SplitterError) { assert(false); });
         assert(count == 2 && splitter.bufferedBytes() == 0);
     }
+    
+    /**
+     * @test
+     * @scenario Message split across multiple feeds.
+     * @arrange Message broken into partial buffer feeds.
+     * @act Feed first part, verify buffering; feed second part.
+     * @assert Single message completed; splitter buffer empty.
+     * @why Verifies splitter state management for partial packet processing.
+     */
     {
         Splitter splitter(ouch::DefaultSplitterLimits);
         auto sample = msg('A');
@@ -61,6 +101,15 @@ int main() {
                       [](ouch::SplitterError) { assert(false); });
         assert(count == 1 && splitter.bufferedBytes() == 0);
     }
+    
+    /**
+     * @test
+     * @scenario Message stats overflow detection.
+     * @arrange Stats initialized; add max shares then +1.
+     * @act Check overflow flag and print report.
+     * @assert Stats overflow detected; report generated successfully.
+     * @why Verifies saturation arithmetic logic in statistics tracking.
+     */
     {
         ouch::MessageStats stats;
         stats.recordMessage(4, 'A');
@@ -72,6 +121,15 @@ int main() {
         reporter.print(output, stats);
         assert(output.str().find("Stream\tAccepted") == 0);
     }
+    
+    /**
+     * @test
+     * @scenario Packet handler dispatching.
+     * @arrange Packet with message 'A' prepared; dispatcher registered for 'A'.
+     * @act Process packet through handler.
+     * @assert Message received with correct stream ID.
+     * @why Verifies integration between packet handler, splitter, and dispatcher.
+     */
     {
         Splitter splitter(ouch::DefaultSplitterLimits);
         ouch::MessageDispatcher dispatcher;
@@ -88,6 +146,15 @@ int main() {
         auto result = handler(frame, bytespool::FrameInfo{0, 0});
         assert(result && *result == bytespool::FrameAction::Continue && messages == 1);
     }
+    
+    /**
+     * @test
+     * @scenario Statistics handler updates.
+     * @arrange Stats updated with Executed message.
+     * @act Dispatch executed message with shares info.
+     * @assert Stats reflects correct counts and shares.
+     * @why Verifies automated statistics collection via message dispatcher.
+     */
     {
         ouch::MessageStats stats;
         ouch::MessageDispatcher dispatcher;
