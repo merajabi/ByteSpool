@@ -19,7 +19,7 @@
 
 namespace {
 
-using Count = std::uint64_t;
+using ItemCount = std::uint64_t;
 using ByteCount = std::uint64_t;
 
 // Expected wire sizes, including the two-byte OUCH length prefix.
@@ -45,7 +45,7 @@ std::optional<ByteCount> expectedMessageSize(char type)
 
 struct ReadResult {
     bytespool::RunSummary summary;
-    Count totalPackets{};
+    ItemCount totalPackets{};
     ByteCount packetPayloadBytes{};
     std::size_t bufferedBytes{};
 };
@@ -116,11 +116,11 @@ void printStreamStatistics(const ouch::MessageStats& stats)
 
 void printTotalStatistics(const ouch::MessageStats& stats, const ReadResult& result)
 {
-    Count totalMessages = 0;
-    Count totalExecutedShares = 0;
+    ItemCount totalMessages = 0;
+    ItemCount totalExecutedShares = 0;
     ByteCount expectedMessageBytes = 0;
 
-    std::array<Count, ExpectedMessageSizes.size()> totalsByType{};
+    std::array<ItemCount, ExpectedMessageSizes.size()> totalsByType{};
 
     for (const auto& [streamId, streamStats] : stats.streams()) {
         (void)streamId;
