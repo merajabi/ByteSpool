@@ -17,6 +17,8 @@ target_compile_features(bytespool_ouch
 
 add_library(bytespool::ouch ALIAS bytespool_ouch)
 
+add_subdirectory(examples)
+
 enable_testing()
 add_subdirectory(tests)
 
