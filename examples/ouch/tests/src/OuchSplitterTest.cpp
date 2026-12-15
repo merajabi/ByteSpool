@@ -259,6 +259,32 @@ TEST(OuchMessageSplitter, InvalidLengthDiscardsOnlyAffectedStream) {
     std::vector<ouch::SplitterError> errors;
     std::size_t otherStreamMessages = 0;
 
+/*
+What happens (evidence)
+
+include/bytespool/Endian.hpp:43-49 — ByteOrderTraits<BigEndian>::load<TValue>(Bytes aData) asserts aData.size() >= sizeof(TValue) then does std::memcpy(&value, aData.data(), sizeof(value)) (2 bytes for uint16_t). No runtime size guard in Release (assert compiles out under NDEBUG).
+include/bytespool/LengthPrefixedFramer.hpp:48-60 — frame() guards first: if (aData.size() < HeaderSize) return needMore(); (HeaderSize=2 for this framer). Only after that it builds MessageView<LengthLayout> and reads length via get<TLengthField>() -> FieldCodec::decode -> ByteOrderTraits::load.
+include/bytespool/FieldCodec.hpp:39-43 — decode() also asserts aMessage.size() >= TOffset + sizeof(TValue) then calls load() on aMessage.subspan(TOffset, sizeof(TValue)).
+examples/ouch/src/OuchLayouts.hpp:50-76 — MessageFramer = LengthPrefixedFramer<Field<uint16_t,0>, MessageLengthFieldSize(2), MaxMessageSize(1024), PayloadOnly>.
+examples/ouch/src/splitter/MessageSplitter.hpp:160-178 — feedDirect() passes remaining (can be 1 byte) to FrameScanner::scan(); on NeedMore it stores carry-over.
+examples/ouch/src/splitter/FrameScanner.hpp:117-129 — scan() forwards directly to myFramer.frame(aAvailable).
+examples/ouch/tests/src/OuchSplitterTest.cpp:254-265 — test feeds firstByte = 1-byte array (0x04) intentionally, then second byte 0x01 to form invalid length 0x0401 (>1024). This is a valid carry-over/validation scenario.
+Is something wrong?
+
+Runtime behavior: safe. The 1-byte buffer hits frame()'s aData.size() < HeaderSize guard (LengthPrefixedFramer.hpp:49-51) and returns needMore() before any 2-byte load. The test’s split feed is intentional.
+Build warning: real/annoying in Release+fortify. GCC inlines the whole chain into the test; it sees the source object backing aData.data() is a 1-byte std::array (OuchSplitterTest.cpp:256) and sees memcpy of 2 bytes (Endian.hpp:49, via fortify wrapper). The span-size guard prevents execution, but the fortify/object-size diagnostic still flags the memcpy call site in this inlined context. Not a memory bug, but will fail clean builds with -Werror / strict warnings.
+Fix options (no code changed; proposal only)
+
+Harden ByteOrderTraits::load against the fortify pattern (preferred, local): avoid raw memcpy from the caller-provided span pointer when object size is opaque. Read bytes portably into the unsigned value (big-endian byte loop) or copy into a local std::array<std::byte,sizeof(TValue)> first via indexed reads, then memcpy/bit_cast from that fixed-size local. Keeps API/behavior same; removes memcpy-from-undersized-source-object shape. Also add an explicit defensive if (aData.size() < sizeof(TValue)) return TValue{}; (or keep assert + guard) so optimizer sees the bound.
+Add a redundant size guard in load()/decode() visible to optimizer: if (aData.size() < sizeof(TValue)) std::unreachable()/return {}; before memcpy. Minimal, but unreachable() would be wrong if ever violated; a plain return is defensive but changes silent-failure contract (currently assert-only).
+Restructure framer to pass a size-proven subspan: after the HeaderSize check, use aData.first(HeaderSize) / field-sized subspan sourced from a local copy — not enough alone because original pointer provenance remains.
+Test-only workaround (not recommended): feed 2-byte buffer as one chunk. Breaks the test’s purpose (split length across feeds).
+Suppress warning narrowly (last resort): #pragma GCC diagnostic around load() or compile flag. Hides real future bounds issues.
+Recommend option 1: make load() do a bounded, byte-wise big-endian read (or memcpy from a local fixed-size buffer filled by bounded indexing). It eliminates the fortify trigger, keeps the precondition/assert, and preserves endianness semantics without touching call sites/tests. Also add a unit note
+
+: no runtime behavior change for valid inputs.
+*/
+
     splitter.feed(2, firstByte, [](bytespool::Bytes) {},
         [&](ouch::SplitterError aError) { errors.push_back(aError); });
     splitter.feed(2, invalidRemainder, [](bytespool::Bytes) {},

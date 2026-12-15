@@ -15,6 +15,18 @@ target_link_libraries(bytespool_ouch_tests
 
 target_compile_features(bytespool_ouch_tests PRIVATE cxx_std_23)
 
+if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")
+  target_compile_options(bytespool_ouch_tests 
+	PRIVATE
+	    -fsanitize=address,undefined
+	    -fno-omit-frame-pointer
+  )
+  target_link_options(bytespool_ouch_tests 
+	PRIVATE
+	    -fsanitize=address,undefined
+  )
+endif()
+
 include(GoogleTest)
 gtest_discover_tests(bytespool_ouch_tests)
 
