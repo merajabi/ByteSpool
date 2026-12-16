@@ -1,3 +1,17 @@
+## History
+
+ByteSpool grew out of challenges I encountered while working with ISO 8583 binary messages at a previous company, where the messages were handled by an in-house C implementation. That implementation was difficult to change, and inspecting and debugging payment messages could be cumbersome.
+
+To make client-side debugging easier, I built [DARIC](https://github.com/rajabix/DARIC), a simple server that returned a hardcoded ISO 8583 message to a client. DARIC helped, but it did not give me an easy way to create arbitrary messages for edge cases or special cases. I also had to rely on the binary messages I could read in the C code’s logs. I needed a tool that could flexibly pack and unpack ISO 8583 messages with custom data, so I created an ISO 8583 library in Perl.
+
+Writing the pack-and-unpack logic in Perl made the message processing easier to inspect and experiment with. It also helped me better understand custom fields and variations in ISO 8583 messages. I later extended the [ISO8583 library](https://github.com/rajabix/ISO8583) to support the 1987, 1993, and 2003 versions of the protocol.
+
+In a later project, I worked on decoding binary OUCH messages. Drawing on my ISO 8583 experience, I developed a C++ processor intended to handle different protocol versions by describing their formats, rather than building a separate implementation for each version. The code was clearer and more general than the earlier C implementation, but it relied heavily on late binding and did not achieve the zero-copy processing I was aiming for.
+
+Those limitations led to ByteSpool: a ground-up implementation focused on moving message-processing work to compile time, reducing runtime overhead, and enabling zero-copy processing wherever practical. Built as a C++23 header-only library, ByteSpool uses metaprogramming, concepts, and functional programming principles to create a generic, efficient, and easier-to-reason-about foundation for binary protocol processing.
+
+The longer-term goal is a shared encoding and decoding architecture in which adding protocol support requires only declarative schemas, with typed field access, compile-time validation, and zero-copy processing where practical. Reducing mutable state through functional design is another important principle, intended to support concurrency and maintainability without treating either as guaranteed outcomes.
+
 ## Codebase Architecture and Design
 
 ByteSpool is a header-only C++23 library for parsing byte streams into typed frames.
@@ -10,7 +24,7 @@ root `CMakeLists.txt` declares an `INTERFACE` target `bytespool_lib` (aliased
 | Path | Role |
 | --- | --- |
 | `include/bytespool.hpp` | Umbrella header; pulls in the whole public interface. |
-| `include/bytespool/*.hpp` | 13 production headers (see layer list below). |
+| `include/bytespool/*.hpp` | 22 production headers (see layer list below). |
 | `tests/unit/` | GoogleTest behavioural suite, 10 translation units. |
 | `tests/allocation/` | Allocation bounds suite (`AllocationBoundsTest.cpp`). |
 | `tests/bench/` | Google Benchmark suite plus its allocation-counting helper. |
@@ -83,7 +97,10 @@ Source: `examples/ouch/src/`, Tests: `examples/ouch/tests/src/`.
 - **Dependency**: Uses `bytespool::Dispatcher` and core `bytespool` types.
 - **Tests**: Maps directly to components: `OuchSplitterTest.cpp` covers frame logic; `OuchStatsTest.cpp` covers metric aggregation; `OuchSmoke.cpp` performs full-stack verification.
 - **Caveats**: OUCH wire-format messages are fixed-length or length-prefixed; relies on `bytespool::LengthPrefixedFramer`.
-- See [examples/ouch/README.md](examples/ouch/README.md) for build instructions and protocol details.
+
+### Example Usage (`examples/ouch`)
+
+The `examples/ouch` directory demonstrates defining layouts and dispatching parsed messages using ByteSpool primitives:
 
 ### Test suites and how they map to the code
 
